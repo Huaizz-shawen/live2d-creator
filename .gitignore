@@ -1,0 +1,33 @@
+# Local environment secrets & host config (never commit!)
+.env
+.env.local
+
+# Heavy per-character workspaces, intermediate PSDs, renders & exports
+/projects/
+
+# Upstream external repository (clone separately; see README.md)
+/psd2live/
+
+# Third-party copyrighted reference models (never commit!)
+/Demo_model/
+
+# Root-level scratch / legacy iteration scripts (clean reusable versions live in .agents/skills/)
+/scripts/
+
+# Python & OS caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.DS_Store
+*.log
+*.tmp
+
+# Large binary artifacts outside docs/assets/
+*.psd
+*.psd2live
+*.cmo3
+*.can3
+*.mov
+*.zip

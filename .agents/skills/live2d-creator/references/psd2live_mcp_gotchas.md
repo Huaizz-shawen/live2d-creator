@@ -1,0 +1,58 @@
+# `psd2live` Headless MCP Field Manual (v1.4 – v3.0 Gotchas & Verified Solutions)
+
+Hard-won rules discovered during production Live2D builds (`utakata_tsukino` v1.1 → v3.0 Ultimate, 157 params / 56 physics groups) with `psd2live` v3.8.4:
+
+1. **Always start headless MCP with `--profile full` & `cfg.MCP_TOKEN`**
+   - `--profile core` exposes only 30 tools and omits `layer_import_images`.
+   - Use `./gradlew run --args="mcp --port 23871 --token <cfg.MCP_TOKEN> --store <DIR> --profile full"` with `JAVA_HOME=/opt/homebrew/opt/openjdk@21`. Short custom bearer tokens are rejected with `IllegalArgumentException: Agent MCP bearer token is invalid` — always use `cfg.MCP_TOKEN` from `pipeline_config.py`.
+   - Always terminate the server daemon in `finally:` so port `23871` is released.
+
+2. **NEVER use `cmo3` export → re-import roundtrip to bypass modifier conflicts**
+   - Exporting to `.cmo3` and calling `project_import_cmo3` corrupts `ArtMeshMouth` rendering into vertical stripes.
+   - **Correct architecture (zero roundtrip)**: Omit manually articulated layers (arms, swappable hands, handheld props, alternate outfits/hairstyles, external protruding tongue) from the initial layout JSON so `m1 rig.scaffold` never owns them; after `rig_generate(modern-full)` finishes, import those PNGs via `layer_import_images`.
+
+3. **NEVER call `canvas_warp` on modifier-owned meshes (`ArtMeshFace`, `ArtMeshIridesL/R`, etc.)**
+   - Doing so rips the mesh out of `m1` and breaks the modifier stack (wiping all ~106 native parameters down to 1!).
+   - **Safe alternative for Cheek Puff (`ParamCheekPuff`)**: Use `swing_put(preset="accessory", fulcrum="top", offset_along=0.48, physics_enabled=False, motions=[{"kind": "vertical", "segments": 1, "parameters": ["ParamCheekPuff"], "magnitude": 0.018, "zoom": 0.22, "softness": 0.78}])` — 100% modifier-safe!
+   - **Safe alternative for Shrunken Shock Pupils**: Use `rig_deform(scale=[0.70, 0.70])` on native `ParamEyeBallForm = -1.0` across `ParamBrowLY/RY` keys.
+
+4. **NEVER bind external meshes to `DeformEyeGazeL/R`**
+   - Binding external eye overlays (Heart/Star/Dark irises) to `DeformEyeGazeL/R` breaks `m2 eye/fitted` and drops all 24 eye parameters!
+   - **Correct pattern**: Parent eye overlays to `face_parent` (`DeformFaceContour`), clip via `masked_by=[eyewhite_l/r]`, lock `layer_draw_order` strictly between highlights (`250`) and eyelashes (`260`), and drive 3×3 gaze tracking via `rig_deform(translate)` on `ParamEyeBallX/Y` directly.
+
+5. **ALWAYS use `layer_draw_order`, NEVER rely on `rig_edit_structure(static, draw_order=...)`!**
+   - `rig_edit_structure(static, draw_order=...)` does **NOT** override layer-derived draw order — imported layers above the highest manifest layer silently clamp to the max manifest layer's order (e.g. `370.0`), creating **draw-order ties** that sort arbitrarily in exported `.mp4`/`.moc3` vs `view_render_poses` (causing back-palm to jump in front of props and cuffs!).
+   - **Correct pattern**: Call `layer_draw_order(target=<real_layer_id>, order=<0..1000>)` for EVERY imported layer AFTER all `swing_put` and `modifier_add` calls, then assert exact values via `workspace_inspect({"target": "mesh:<id>"})`.
+
+6. **NEVER nest `RotationDeformer` chains inside a `[0..1]` `WarpDeformer` (`DeformBodyZBreath`)**
+   - Moving `DeformArmRUpper` into `DeformBodyZBreath` puts its origin into `[0..1]` normalized warp coordinates (`[0.348, 0.398]`), causing child `DeformArmRFore`/`DeformArmRWrist` to compute pixel offsets from `(0.35, 0.40)` and drop `+530px` onto the skirt!
+   - **Correct pattern**: Keep the entire arm tree as a pure canvas-pixel `RotationDeformer` chain at canvas root, preceded by 1:1 measured shoulder-tracking deformers:
+     `DeformShoulderR/LBodyXY (BodyAngleX/Y)` → `DeformShoulderR/LBodyZ (BodyAngleZ/Breath)` → `DeformArmR/LUpper` → `Fore` → `Wrist`.
+   - Use `keyform_apply` geometry fields `"originX"`, `"originY"`, `"angle"`, `"scale"` (canvas pixels, **y-down**!) — NOT `"origin"`.
+
+7. **Disable `m7` via `modifier_enable`, then RE-QUERY `back_hair_parent`!**
+   - Calling `physics_put` on modifier-owned `m7`/`m10` fails; disable `m7` cleanly with `modifier_enable(id="m7", enabled=False)`.
+   - Disabling `m7` destroys all `modifier:m7:...SourceChain` deformers! Always re-inspect `l00_1_back_hair_center`'s `parentId` (which falls back to `DeformFaceContour`) **after** disabling `m7` before importing Twin-Tails or back-hair extras.
+
+8. **`rig_deform` units, safety gates & BlendShape hide trick**
+   - `rig_deform` `translate` `delta` is in **normalized mesh bounds** (`x-right`, `y-down` on imported meshes), NOT pixels! (e.g., on a 43×49px iris overlay, `±7.5px / ±5.5px` gaze = `[±0.175, ∓0.112]`; on 420×250px heart particles, `±14px` float = `[0.0, ±0.055]`).
+   - `scale=[0.001, 0.001]` triggers `GEOMETRY_NEW_DEGENERATE`. To hide a normal-param-driven mesh (like Sailor elbow fold patch `m_ep_r` on `ParamArmRB`) when a `blend_shape` (`ParamOutfit=1.0`) is active, use rigid off-canvas translation `{"type": "translate", "delta": [0.0, 60.0]}` at `{"ParamArmRB": 0.0, "ParamOutfit": 1.0}` — passes safety gate 100% and moves it `3000px` off-canvas at all angles!
+   - Soft-blurred low-alpha PNGs (like `fx_neck_shadow.png`) can fail `keyform_apply` with `GEOMETRY_INVALID_TOPOLOGY`. Parent them directly to `DeformFaceContour` with `masked_by=[ArtMeshNeck]` instead of keyforming their mesh vertices!
+
+9. **`swing_put` enum casing & `parallel` rigid-body trap**
+   - `preset` (`"hair"`, `"cloth"`, `"accessory"`) and `fulcrum` (`"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`) MUST be **lowercase**.
+   - `rig_edit_structure` `blend_mode` MUST be **PascalCase** (`"Normal"`, `"Multiply"`, `"AdditiveGlow"`).
+   - **CRITICAL**: `swing_put` defaults `"parallel"` to **`0.70`** (rigid-body block shift!). Always explicitly pass `"parallel": 0.03–0.15` for silky hair/twin-tails/bows/cat-ears/cervical neck!
+
+10. **Author custom motions via `modifier_add(type="motion")`, NOT `motion_put`**
+    - `motion_put` runs pre-modifier and strips all modifier-created parameters (`ParamEyeLOpen`, `ParamAngleX/Y/Z`, etc.) on export.
+    - `modifier_add(type="motion", version=1, targets=[{"kind": "mesh", "id": face_mesh}], config=<clip>)` preserves 100% of all 157 parameters into `.motion3.json`, `.mp4`, and `.mov`.
+    - Clamp final motion key times to `math.floor(duration * 1000) / 1000` to avoid float32 range errors.
+
+11. **`layer_import_images` & general MCP schema reminders**
+    - `LayerImport.placedLayer` trims transparent borders (`alpha > 0`) and centers on `at=[cx, cy]` at 1:1 scale. Always compute `at` from the tight non-zero alpha bounding box (even if off-canvas in rest pose!).
+    - Do NOT pass a modifier deformer ID directly to `layer_import_images`; import first, then `object_edit_appearance(action="bind", kind="mesh", space="canvas")`. Use `action="move", kind="rotation", space="local"` for deformers.
+    - `workspace_inspect(scope="objects")` max `limit` is `24` (paginate via `res["next"]`) and omits `draw_order` — query `workspace_inspect({"target": "mesh:<id>"})` for exact `static.draw_order`.
+    - Synchronous ops (`swing_put`, `hit_area_preset`) must NOT receive `wait_ms`.
+    - `view_render_poses` accepts `background` in `["transparent", "checkerboard"]` and max `columns=3`.
+    - Full-scaffold modifiers (`eye.highlight`, `mouth.tongue`, `outfit.ribbons`, `outfit.skirt`) require `targets = m1["targets"]`.
