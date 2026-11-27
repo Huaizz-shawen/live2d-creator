@@ -304,12 +304,21 @@ def rig_and_export(
                     lower_lip_mesh = mid
 
         top_lid = roles.get("topwear")
+        collar_back_lid = roles.get("collar_back")
+        neck_lid = roles.get("neck")
         rib_lid = roles.get("ribbon")
         bot_lid = roles.get("bottomwear")
         mouth_lid = roles.get("mouth")
         face_lid = roles.get("face")
         face_mesh = mesh_map.get(face_lid) if face_lid else next((m for m in mesh_map.values() if "Face" in m), next(iter(mesh_map.values())))
         fore_anchor = rib_lid or top_lid or face_lid
+
+        # Enforce persistent draw_order for auto-split back-collar strictly BEHIND neck!
+        if collar_back_lid and neck_lid and neck_lid in mesh_map:
+            nk_info, _ = c.call("workspace_inspect", {"target": f"mesh:{mesh_map[neck_lid]}"})
+            nk_order = int(round(float(nk_info.get("static", {}).get("draw_order", 70))))
+            c.call("layer_draw_order", {"state": c.state(), "target": collar_back_lid, "order": max(1, nk_order - 15)})
+            print(f"  [COLLAR] Locked {collar_back_lid} draw_order={max(1, nk_order - 15)} (< neck={nk_order})")
 
         if bot_lid and bot_lid in mesh_map:
             plan_and_add(c, {"type": "simulation", "preset": "clothing", "targets": [{"kind": "mesh", "id": mesh_map[bot_lid]}]}, "sim:skirt")
@@ -511,13 +520,58 @@ def rig_and_export(
                 "curves": tongue_curves,
             }, face_mesh, "Tongue")
 
-        # Wave Showcase (4.0s)
+        # Wave Showcase (4.0s) — body-width-adaptive lift so broad male arms NEVER touch left canvas edge!
         if has_right_arm:
+            jr = joints["right"]
+            sh_r, el_r, wr_r = jr["shoulder"], jr["elbow"], jr["wrist"]
+            hand_len_r = float(jr.get("hand_length", 145.0))
+
+            def _rot_cw(vx: float, vy: float, deg: float) -> tuple[float, float]:
+                rad = math.radians(deg)
+                c_, s_ = math.cos(rad), math.sin(rad)
+                return vx * c_ - vy * s_, vx * s_ + vy * c_
+
+            def _fingertip_x(ra: float, rb: float) -> float:
+                ux, uy = _rot_cw(el_r[0] - sh_r[0], el_r[1] - sh_r[1], ra)
+                ex_p = sh_r[0] + ux
+                fx, fy = _rot_cw(wr_r[0] - el_r[0], wr_r[1] - el_r[1], ra + rb)
+                flen = max(1e-5, math.hypot(fx, fy))
+                return ex_p + fx + (fx / flen) * hand_len_r
+
+            def _safe_wave_angles(ra: float, rb: float, min_tip_x: float = 95.0) -> tuple[float, float]:
+                if rb < 20.0 or _fingertip_x(ra, rb) >= min_tip_x:
+                    return ra, rb
+                cur_ra, cur_rb = ra, rb
+                for _ in range(40):
+                    if _fingertip_x(cur_ra, cur_rb) >= min_tip_x:
+                        break
+                    if cur_rb < 132.0:
+                        cur_rb = min(132.0, cur_rb + 3.0)
+                    elif cur_ra > 6.0:
+                        cur_ra = max(6.0, cur_ra - 2.0)
+                    else:
+                        break
+                return round(cur_ra, 1), round(cur_rb, 1)
+
+            raw_ra = [(0.0, 0.0), (0.18, -2.0), (0.46, 17.0), (0.76, 36.0), (1.08, 41.0), (1.40, 32.0), (1.72, 41.0), (2.04, 32.0), (2.36, 40.0), (2.68, 33.0), (2.90, 32.0), (3.22, 13.0), (3.60, -1.5), (3.85, 0.0), (4.0, 0.0)]
+            raw_rb = [(0.0, 0.0), (0.14, 0.0),  (0.46, 86.0), (0.76, 114.0), (1.08, 127.0), (1.40, 99.0), (1.72, 127.0), (2.04, 99.0), (2.36, 125.0), (2.68, 101.0), (2.90, 108.0), (3.22, 74.0), (3.60, 0.0),  (3.85, 0.0), (4.0, 0.0)]
+            safe_ra_pts, safe_rb_pts = [], []
+            for (t_a, v_a), (t_b, v_b) in zip(raw_ra, raw_rb):
+                if abs(t_a - t_b) < 1e-4:
+                    na, nb = _safe_wave_angles(v_a, v_b, min_tip_x=105.0)
+                    safe_ra_pts.append((t_a, na))
+                    safe_rb_pts.append((t_b, nb))
+                else:
+                    safe_ra_pts.append((t_a, v_a))
+                    safe_rb_pts.append((t_b, v_b))
+            min_fx = min(_fingertip_x(a, b) for (_, a), (_, b) in zip(safe_ra_pts, safe_rb_pts))
+            print(f"  [Wave] adaptive arm safety: min_fingertip_x={min_fx:.1f}px")
+
             wave_eye_l = [(0.0, 1.0)] + bangdream_blink_segment(1.12, 0.14, 1.14) + [(1.94, 1.0), (2.05, 0.0), (2.58, 0.0), (2.78, 1.12), (2.94, 1.0), (4.0, 1.0)]
             wave_eye_r = [(0.0, 1.0)] + bangdream_blink_segment(1.12, 0.14, 1.14) + [(4.0, 1.0)]
             wave_curves = [
-                smooth_curve("ParamArmRA", [(0.0, 0.0), (0.18, -2.0), (0.46, 17.0), (0.76, 36.0), (1.08, 41.0), (1.40, 32.0), (1.72, 41.0), (2.04, 32.0), (2.36, 40.0), (2.68, 33.0), (2.90, 32.0), (3.22, 13.0), (3.60, -1.5), (3.85, 0.0), (4.0, 0.0)]),
-                smooth_curve("ParamArmRB", [(0.0, 0.0), (0.14, 0.0), (0.46, 86.0), (0.76, 114.0), (1.08, 127.0), (1.40, 99.0), (1.72, 127.0), (2.04, 99.0), (2.36, 125.0), (2.68, 101.0), (2.90, 108.0), (3.22, 74.0), (3.60, 0.0), (4.0, 0.0)]),
+                smooth_curve("ParamArmRA", safe_ra_pts),
+                smooth_curve("ParamArmRB", safe_rb_pts),
                 smooth_curve("ParamWristR", [(0.0, 0.0), (0.20, 0.0), (0.56, -15.0), (0.88, 6.0), (1.24, 24.0), (1.56, -22.0), (1.88, 24.0), (2.20, -22.0), (2.52, 22.0), (2.84, -18.0), (3.06, 11.0), (3.40, 8.0), (3.72, 0.0), (4.0, 0.0)]),
                 linear_curve("ParamHandRWave", [(0.0, 0.0), (0.38, 0.0), (0.51, 1.0), (3.08, 1.0), (3.21, 0.0), (4.0, 0.0)]),
                 smooth_curve("ParamAngleZ", [(0.0, 0.0), (0.20, -3.0), (0.74, 11.0), (1.40, 6.5), (2.04, 12.5), (2.68, 7.0), (3.55, 0.0), (4.0, 0.0)]),
@@ -599,15 +653,18 @@ def rig_and_export(
         print(f"5. Saved {proj_path} (params={len(ov['parameters']['items'])}, physics={ov['physics']['total']})")
 
         # 6. Render visual QA sheets
-        full_vp = {"mode": "canvas_rect", "left": 180, "top": 20, "width": 920, "height": 1240}
+        full_vp = {"mode": "canvas_rect", "left": 80, "top": 20, "width": 1120, "height": 1240}
         if has_right_arm:
+            pb_ra, pb_rb = _safe_wave_angles(38.0, 124.0, min_tip_x=130.0)
+            pc_ra, pc_rb = _safe_wave_angles(32.0, 112.0, min_tip_x=130.0)
+            pd_ra, pd_rb = _safe_wave_angles(36.0, 122.0, min_tip_x=130.0)
             _, imgs = c.call("view_render_poses", {
                 "viewport": full_vp, "background": "checkerboard", "target_long_edge": 1400, "columns": 2,
                 "poses": [
                     {"ParamMouthOpenY": 0.0},
-                    {"ParamArmRA": 38.0, "ParamArmRB": 124.0, "ParamWristR": 18.0, "ParamHandRWave": 1.0, "ParamAngleZ": 9.0, "ParamMouthOpenY": 0.36, "ParamMouthForm": 0.9},
-                    {"ParamArmRA": 35.0, "ParamArmRB": 102.0, "ParamWristR": -20.0, "ParamHandRWave": 1.0, "ParamAngleZ": 11.0, "ParamEyeLOpen": 0.0, "ParamEyeLSmile": 1.0},
-                    {"ParamArmRA": 38.0, "ParamArmRB": 116.0, "ParamHandRWave": 1.0, "ParamMouthOpenY": 0.44, "ParamTongueOut": 1.0 if has_tongue else 0.0},
+                    {"ParamArmRA": pb_ra, "ParamArmRB": pb_rb, "ParamWristR": 18.0, "ParamHandRWave": 1.0, "ParamAngleZ": 9.0, "ParamMouthOpenY": 0.36, "ParamMouthForm": 0.9},
+                    {"ParamArmRA": pc_ra, "ParamArmRB": pc_rb, "ParamWristR": -20.0, "ParamHandRWave": 1.0, "ParamAngleZ": 11.0, "ParamEyeLOpen": 0.0, "ParamEyeLSmile": 1.0},
+                    {"ParamArmRA": pd_ra, "ParamArmRB": pd_rb, "ParamHandRWave": 1.0, "ParamMouthOpenY": 0.44, "ParamTongueOut": 1.0 if has_tongue else 0.0},
                 ],
             })
             (qa_dir / "qa_01_wave_and_poses.png").write_bytes(imgs[0])

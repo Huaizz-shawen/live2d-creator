@@ -45,11 +45,11 @@ ssh "${GPU_HOST}" "bash -lc '
   source \$(conda info --base)/etc/profile.d/conda.sh
   conda activate ${CONDA_ENV}
   cd ${REMOTE_ROOT}/see-through
-  python inference.py \
-    --input ${REMOTE_IN}/$(basename "${LOCAL_IMG}") \
-    --output ${REMOTE_OUT} \
-    --model_path ${REMOTE_ROOT}/models/seethroughv0.0.2_layerdiff3d \
-    --marigold_path ${REMOTE_ROOT}/models/seethroughv0.0.1_marigold \
+  PYTHONPATH=common python inference/scripts/inference_psd.py \
+    --srcp ${REMOTE_IN}/$(basename "${LOCAL_IMG}") \
+    --save_dir ${REMOTE_OUT} \
+    --repo_id_layerdiff ${REMOTE_ROOT}/models/seethroughv0.0.2_layerdiff3d \
+    --repo_id_depth ${REMOTE_ROOT}/models/seethroughv0.0.1_marigold \
     --resolution ${RESOLUTION} \
     --save_to_psd \
     --tblr_split

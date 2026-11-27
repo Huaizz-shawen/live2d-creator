@@ -64,6 +64,209 @@ def tight_crop(full_rgba: np.ndarray, pad: int = 2) -> tuple[np.ndarray, dict] |
     return full_rgba[y0:y1, x0:x1], {"left": x0, "top": y0, "width": x1 - x0, "height": y1 - y0}
 
 
+def auto_split_topwear_back_collar(
+    top_full: np.ndarray, neck_full: np.ndarray
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """
+    Detect and split a See-through baked-in shaded-gray inner back-collar overlapping `neck`
+    (common on collared shirts, cardigans, suits, and high cross-collar Guofeng robes).
+
+    Returns `(topwear_front, collar_back_or_None)`:
+      - When >= 400 contiguous low-chroma shaded-gray pixels overlap the neck center inside `topwear`,
+        extracts them into `collar_back` (to be placed strictly BEHIND `neck`, with warm collarbone
+        skin fill below the neck base) and clears the neck hole in `topwear_front` while preserving
+        front collar flaps, ties, and red/colored neck cords 100% opaque!
+      - Safe no-op (`return top_full, None`) for open-collar outfits where `topwear` is already clear.
+    """
+    nys, nxs = np.where(neck_full[..., 3] > 40)
+    if len(nys) == 0:
+        return top_full, None
+    h, w = top_full.shape[:2]
+    nx0, nx1 = int(nxs.min()), int(nxs.max())
+    ny0, ny1 = int(nys.min()), int(nys.max())
+    ncx = 0.5 * (nx0 + nx1)
+    nw = max(1.0, float(nx1 - nx0))
+
+    yy, xx = np.indices((h, w))
+    rgb = top_full[..., :3].astype(np.float32)
+    a = top_full[..., 3]
+    lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+    chroma = rgb.max(axis=2) - rgb.min(axis=2)
+
+    collar_zone = (
+        (xx >= nx0 - 16) & (xx <= nx1 + 16) & (yy >= ny0 - 12) & (yy <= ny1 + 14)
+    )
+    # Shaded inner back-collar is low-chroma mid/light gray (never skin or bright colored cord/tie)
+    is_gray_inner = (
+        collar_zone & (a > 40) & (lum >= 105.0) & (lum <= 232.0) & (chroma <= 32.0)
+    )
+    lbl, n = ndimage.label(is_gray_inner)
+    if n == 0:
+        return top_full, None
+
+    seed_zone = (np.abs(xx - ncx) <= 0.35 * nw) & (yy >= ny0) & (yy <= ny1) & is_gray_inner
+    seed_labels = [int(v) for v in np.unique(lbl[seed_zone]) if v > 0]
+    back_collar = np.zeros((h, w), dtype=bool)
+    for lid in seed_labels:
+        comp = lbl == lid
+        if int(comp.sum()) >= 400:
+            back_collar |= comp
+    if int(back_collar.sum()) < 400:
+        return top_full, None
+
+    # Expand 2px only into dark inner collar rim / low-chroma border (never eating colored cords!)
+    rim_cand = collar_zone & (a > 20) & (chroma <= 40.0) & (lum <= 236.0)
+    back_collar_dil = back_collar | (ndimage.binary_dilation(back_collar, iterations=2) & rim_cand)
+
+    collar_back = np.zeros_like(top_full)
+    collar_back[back_collar_dil] = top_full[back_collar_dil]
+
+    # Sample warm collarbone skin from lower 25% of neck_full to prevent white gaps on head tilt
+    low_neck = (neck_full[..., 3] > 180) & (yy >= ny0 + int(0.70 * (ny1 - ny0))) & (np.abs(xx - ncx) <= 0.30 * nw)
+    if low_neck.any():
+        skin_rgb = np.median(neck_full[low_neck, :3], axis=0).astype(np.uint8)
+        v_fill = (
+            (np.abs(xx - ncx) <= 0.38 * nw)
+            & (yy >= ny1 - 14)
+            & (yy <= min(h - 1, ny1 + 22))
+            & (collar_back[..., 3] < 200)
+            & (top_full[..., 3] > 20)
+        )
+        collar_back[v_fill, :3] = skin_rgb
+        collar_back[v_fill, 3] = 255
+
+    # Clear the gray back-collar opening cleanly from front topwear (keep front flaps & cords!)
+    front_top = top_full.copy()
+    # Slightly soften 1px boundary where back_collar meets front white collar
+    eroded = ndimage.binary_erosion(back_collar, iterations=1)
+    edge = back_collar & (~eroded)
+    front_top[eroded, 3] = 0
+    front_top[eroded, :3] = 0
+    front_top[edge, 3] = (front_top[edge, 3].astype(np.float32) * 0.25).astype(np.uint8)
+    print(f"  [COLLAR] Auto-split gray back-collar ({int(back_collar.sum())} px) behind neck!")
+    return front_top, collar_back
+
+
+def recover_dropped_accessories(
+    raw_layers: list[tuple[str, np.ndarray, float]],
+    by_name: dict[str, np.ndarray],
+    ref_pad: np.ndarray,
+    collar_back: np.ndarray | None = None,
+) -> None:
+    """
+    Compare pixel-aligned `ref_pad` against the See-through composite to automatically recover:
+      A) Dropped exterior accessories (hairpins, hair ribbons, ahoge, ornaments) -> composited onto `back hair`
+         (or `topwear` if below the neck).
+      B) Erased saturated torso accessories (e.g. wine gourd upper neck, brooches, badges) that See-through
+         painted over with flat white/neutral clothing -> composited onto `topwear`.
+    Safe no-op when See-through already preserved all accessories!
+    """
+    h, w = ref_pad.shape[:2]
+    comp = np.zeros((h, w, 4), dtype=np.float32)
+
+    def over(dst: np.ndarray, src_u8: np.ndarray) -> np.ndarray:
+        sa = src_u8[..., 3:4].astype(np.float32) / 255.0
+        srgb = src_u8[..., :3].astype(np.float32)
+        da = dst[..., 3:4]
+        oa = sa + da * (1.0 - sa)
+        safe_oa = np.maximum(oa, 1e-5)
+        orgb = (srgb * sa + dst[..., :3] * da * (1.0 - sa)) / safe_oa
+        out = np.concatenate([orgb, oa], axis=2)
+        out[oa[..., 0] < 1e-4] = 0.0
+        return out
+
+    if collar_back is not None:
+        comp = over(comp, collar_back)
+    for _, full, _ in raw_layers:
+        comp = over(comp, full)
+
+    comp_a = comp[..., 3] * 255.0
+    comp_rgb = comp[..., :3]
+    ref_rgb = ref_pad[..., :3].astype(np.float32)
+    ref_a = ref_pad[..., 3].astype(np.float32)
+
+    # Determine neck vertical split line & arm exclusion masks
+    neck_y1 = int(h * 0.35)
+    if "neck" in by_name:
+        nys = np.where(by_name["neck"][..., 3] > 40)[0]
+        if len(nys) > 0:
+            neck_y1 = int(nys.max())
+    arm_mask = np.zeros((h, w), dtype=bool)
+    for ak in ("handwear-l", "handwear-r", "arm-l", "arm-r"):
+        if ak in by_name:
+            arm_mask |= by_name[ak][..., 3] > 30
+    arm_excl = ndimage.binary_dilation(arm_mask, iterations=6)
+
+    def alpha_composite_inplace(target_u8: np.ndarray, patch_mask: np.ndarray, behind: bool = False) -> None:
+        m = patch_mask & (ref_pad[..., 3] > 10)
+        if not m.any():
+            return
+        sa = ref_pad[m, 3:4].astype(np.float32) / 255.0
+        srgb = ref_pad[m, :3].astype(np.float32)
+        da = target_u8[m, 3:4].astype(np.float32) / 255.0
+        drgb = target_u8[m, :3].astype(np.float32)
+        if behind:
+            oa = da + sa * (1.0 - da)
+            orgb = (drgb * da + srgb * sa * (1.0 - da)) / np.maximum(oa, 1e-5)
+        else:
+            oa = sa + da * (1.0 - sa)
+            orgb = (srgb * sa + drgb * da * (1.0 - sa)) / np.maximum(oa, 1e-5)
+        target_u8[m, :3] = np.clip(np.round(orgb), 0, 255).astype(np.uint8)
+        target_u8[m, 3] = np.clip(np.round(oa[..., 0] * 255.0), 0, 255).astype(np.uint8)
+
+    # Pass A: Dropped exterior alpha accessories (hairpin, hair ribbons, silhouette props)
+    miss_a = (ref_a > 140.0) & (comp_a < 40.0)
+    lbl, n = ndimage.label(miss_a)
+    for cid in range(1, n + 1):
+        m = lbl == cid
+        area = int(m.sum())
+        if area < 220:
+            continue
+        ys, xs = np.where(m)
+        bw, bh = int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+        if max(bw, bh) < 12:
+            continue
+        cy = float(ys.mean())
+        patch = ndimage.binary_dilation(m, iterations=2) & (ref_a > 20.0)
+        if cy < neck_y1 + 35 and "back hair" in by_name:
+            alpha_composite_inplace(by_name["back hair"], patch, behind=True)
+            print(f"  [RECOVER->back hair] exterior accessory area={area}, bbox=({xs.min()},{ys.min()},{xs.max()},{ys.max()})")
+        elif cy >= neck_y1 + 35 and "topwear" in by_name and not (m & arm_excl).any():
+            alpha_composite_inplace(by_name["topwear"], patch, behind=False)
+            print(f"  [RECOVER->topwear] exterior accessory area={area}, bbox=({xs.min()},{ys.min()},{xs.max()},{ys.max()})")
+
+    # Pass B: Erased saturated torso accessories (e.g. wine gourd neck on white robe)
+    if "topwear" in by_name:
+        top_u8 = by_name["topwear"]
+        r_chr = ref_rgb.max(axis=2) - ref_rgb.min(axis=2)
+        c_chr = comp_rgb.max(axis=2) - comp_rgb.min(axis=2)
+        diff = np.linalg.norm(ref_rgb - comp_rgb, axis=2)
+        yy = np.indices((h, w))[0]
+        erased = (
+            (yy >= neck_y1 + 15)
+            & (~arm_excl)
+            & (top_u8[..., 3] > 140)
+            & (ref_a > 180.0)
+            & (diff > 60.0)
+            & (r_chr > 38.0)
+            & (c_chr < 28.0)
+        )
+        lbl2, n2 = ndimage.label(erased)
+        ref_lum = 0.299 * ref_rgb[..., 0] + 0.587 * ref_rgb[..., 1] + 0.114 * ref_rgb[..., 2]
+        for cid in range(1, n2 + 1):
+            m = lbl2 == cid
+            area = int(m.sum())
+            if area < 400:
+                continue
+            ys, xs = np.where(m)
+            # Capture crisp dark outline + interior of the accessory cleanly
+            m_fill = ndimage.binary_fill_holes(ndimage.binary_closing(m, iterations=2))
+            outline = ndimage.binary_dilation(m_fill, iterations=4) & (ref_a > 40.0) & ((diff > 28.0) | (ref_lum < 125.0))
+            patch = (m_fill | outline) & (~arm_excl)
+            alpha_composite_inplace(top_u8, patch, behind=False)
+            print(f"  [RECOVER->topwear] erased torso accessory area={area}, bbox=({xs.min()},{ys.min()},{xs.max()},{ys.max()})")
+
+
 def fix_topwear_neck_seam(top_full: np.ndarray, neck_full: np.ndarray) -> np.ndarray:
     out = top_full.copy().astype(np.float32)
     nys, nxs = np.where(neck_full[..., 3] > 40)
@@ -644,6 +847,28 @@ def build_commercial_layout(
         raw_layers.append((layer.name, full, round(layer.opacity / 255.0, 3)))
         by_name[layer.name.strip().lower()] = full
 
+    # Prepare aligned reference canvas early so we can auto-recover any See-through dropped accessories
+    ref_pad_arr = None
+    if ref_img_path is not None and ref_img_path.exists():
+        ref_im = Image.open(ref_img_path).convert("RGBA")
+        scale_r = min(cw / ref_im.width, ch / ref_im.height)
+        nw_r, nh_r = int(round(ref_im.width * scale_r)), int(round(ref_im.height * scale_r))
+        ref_pad_im = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        ref_pad_im.paste(ref_im.resize((nw_r, nh_r), Image.Resampling.LANCZOS), ((cw - nw_r) // 2, (ch - nh_r) // 2))
+        ref_pad_im.save(out_dir / "reference.png")
+        ref_pad_arr = np.array(ref_pad_im, dtype=np.uint8)
+
+    # Auto-split gray inner back-collar on topwear BEFORE accessory diff recovery!
+    collar_back_full = None
+    if "topwear" in by_name and "neck" in by_name:
+        top_clean, collar_back_full = auto_split_topwear_back_collar(by_name["topwear"], by_name["neck"])
+        by_name["topwear"][:] = top_clean
+        if collar_back_full is None:
+            by_name["topwear"][:] = fix_topwear_neck_seam(by_name["topwear"], by_name["neck"])
+
+    if ref_pad_arr is not None:
+        recover_dropped_accessories(raw_layers, by_name, ref_pad_arr, collar_back=collar_back_full)
+
     arm_meta: dict = {"right": {}, "left": {}, "imported_parts": {}, "role_layers": {}}
     base_layers_spec: list[tuple[str, str, list[str], str, np.ndarray, float]] = []
 
@@ -718,9 +943,17 @@ def build_commercial_layout(
             c_bg.crop((bx0, by0, bx1, by1)).convert("RGB").save(dbg_dir / "elbow_bend_check.png")
             continue
 
-        if key == "topwear":
-            if "neck" in by_name:
-                full = fix_topwear_neck_seam(full, by_name["neck"])
+        if key == "neck":
+            if collar_back_full is not None:
+                lid_cb = next_id("topwear collar back")
+                base_layers_spec.append((lid_cb, "topwear collar back", ["top"], "body", collar_back_full, opacity))
+                arm_meta["role_layers"]["collar_back"] = lid_cb
+            tags, grp = map_tags(name)
+            lid_nk = next_id(name)
+            base_layers_spec.append((lid_nk, name, tags, grp, full, opacity))
+            arm_meta["role_layers"]["neck"] = lid_nk
+
+        elif key == "topwear":
             scarf_full = None
             if extract_ribbon:
                 full, scarf_full = extract_hanging_ribbon(full)
@@ -805,13 +1038,7 @@ def build_commercial_layout(
                 arm_meta["role_layers"].setdefault("ribbon", lid_o)
 
     manifest_layers = []
-    if ref_img_path is not None and ref_img_path.exists():
-        ref = Image.open(ref_img_path).convert("RGBA")
-        scale = min(cw / ref.width, ch / ref.height)
-        nw, nh = int(round(ref.width * scale)), int(round(ref.height * scale))
-        ref_pad = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-        ref_pad.paste(ref.resize((nw, nh), Image.Resampling.LANCZOS), ((cw - nw) // 2, (ch - nh) // 2))
-        ref_pad.save(out_dir / "reference.png")
+    if ref_pad_arr is not None:
         manifest_layers.append({
             "id": "ref_source", "name": "reference",
             "image": {"path": "reference.png", "width": cw, "height": ch},

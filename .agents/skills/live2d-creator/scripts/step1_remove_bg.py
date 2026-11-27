@@ -59,9 +59,15 @@ def remove_white_bg(
             has_dark_border = float((ring_luma[non_white] < 130).mean())
             cy, cx = float(ys.mean()), float(xs.mean())
             in_face_features = (0.14 * h < cy < 0.36 * h) and (0.34 * w < cx < 0.66 * w)
+            in_hand_zone = (cy > 0.72 * h) and (cx < 0.34 * w or cx > 0.66 * w)
+            rr = ring_rgb[:, 0].astype(np.float32)
+            gg = ring_rgb[:, 1].astype(np.float32)
+            bb = ring_rgb[:, 2].astype(np.float32)
+            skin_frac = float(((rr > 175) & (gg > 130) & ((rr - bb) >= 14) & ((rr - bb) <= 75)).mean())
             if not in_face_features and (
                 (area >= 400 and dark_frac >= 0.60)
                 or (dark_frac >= 0.85 and has_dark_border >= 0.65)
+                or (in_hand_zone and 30 <= area <= 5000 and skin_frac >= 0.25 and (skin_frac + dark_frac) >= 0.78)
             ):
                 bg_mask |= comp
                 bg_mask |= ndimage.binary_dilation(comp, iterations=2) & is_near_white

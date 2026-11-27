@@ -38,7 +38,11 @@ JAVA_HOME = (
     or os.environ.get("JAVA_HOME")
     or "/opt/homebrew/opt/openjdk@21"
 )
-FFMPEG_BIN = os.environ.get("LIVE2D_FFMPEG") or shutil.which("ffmpeg") or "ffmpeg"
+FFMPEG_BIN = (
+    os.environ.get("LIVE2D_FFMPEG")
+    or shutil.which("ffmpeg")
+    or ("/opt/homebrew/bin/ffmpeg" if Path("/opt/homebrew/bin/ffmpeg").exists() else "ffmpeg")
+)
 PYTHON_BIN = os.environ.get("LIVE2D_PYTHON") or sys.executable
 
 # Remote GPU workstation for See-through (SIGGRAPH 2026) layer decomposition
