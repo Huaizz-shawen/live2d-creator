@@ -32,8 +32,8 @@ def remove_white_bg(
     border_labels.discard(0)
     bg_mask = np.isin(lbl, list(border_labels))
 
-    # 2. Smart enclosed pure-white pocket removal (hair gaps / arm gaps only; never white clothes or face!)
-    pw = min_ch >= 252
+    # 2. Smart enclosed pure-white pocket removal (hair/ribbon gaps & cupped-hand gaps; never white clothes or eyes/teeth!)
+    pw = min_ch >= 250
     pw_lbl, pw_n = ndimage.label(pw & (~bg_mask))
     if pw_n > 0:
         luma = arr.mean(axis=2)
@@ -41,7 +41,7 @@ def remove_white_bg(
         for comp_id in range(1, pw_n + 1):
             comp = pw_lbl == comp_id
             area = int(comp.sum())
-            if area < 20 or area > 20000:
+            if area < 25 or area > 20000:
                 continue
             ys, xs = np.where(comp)
             y0, y1 = max(0, ys.min() - 6), min(h, ys.max() + 7)
@@ -51,22 +51,25 @@ def remove_white_bg(
             sub_luma = luma[y0:y1, x0:x1]
             sub_rgb = arr[y0:y1, x0:x1]
             ring_luma = sub_luma[sub_ring]
-            non_white = ring_luma < 235
+            non_white = ring_luma < 238
             if non_white.sum() < 10:
                 continue
             dark_frac = float((ring_luma[non_white] < 145).mean())
             ring_rgb = sub_rgb[sub_ring][non_white]
             has_dark_border = float((ring_luma[non_white] < 130).mean())
             cy, cx = float(ys.mean()), float(xs.mean())
-            in_face_features = (0.14 * h < cy < 0.36 * h) and (0.34 * w < cx < 0.66 * w)
+            in_face_features = (0.16 * h < cy < 0.30 * h) and (0.40 * w < cx < 0.60 * w)
+            in_upper_hair_zone = (cy < 0.38 * h) and (not in_face_features)
             in_hand_zone = (cy > 0.72 * h) and (cx < 0.34 * w or cx > 0.66 * w)
             rr = ring_rgb[:, 0].astype(np.float32)
             gg = ring_rgb[:, 1].astype(np.float32)
             bb = ring_rgb[:, 2].astype(np.float32)
             skin_frac = float(((rr > 175) & (gg > 130) & ((rr - bb) >= 14) & ((rr - bb) <= 75)).mean())
+            warm_or_dark_frac = float((((rr - bb) >= 12) | (ring_luma[non_white] < 145)).mean())
             if not in_face_features and (
                 (area >= 400 and dark_frac >= 0.60)
                 or (dark_frac >= 0.85 and has_dark_border >= 0.65)
+                or (in_upper_hair_zone and area >= 45 and dark_frac >= 0.45 and warm_or_dark_frac >= 0.85)
                 or (in_hand_zone and 30 <= area <= 5000 and skin_frac >= 0.25 and (skin_frac + dark_frac) >= 0.78)
             ):
                 bg_mask |= comp
