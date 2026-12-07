@@ -57,21 +57,46 @@ def render_waving_hand_r(
     palette: dict[str, np.ndarray] | None = None,
     scale: float = 1.0,
     ss: int = 4,
+    wrist_width: float | None = None,
 ) -> tuple[np.ndarray, tuple[float, float]]:
     """
     Render upright waving RIGHT hand RGBA (palm facing camera, thumb on right).
-    `scale` scales overall hand proportions (default 1.0 -> wrist ~43px, length ~157px).
+    `scale` scales overall hand proportions (default 1.0 -> wrist ~42.5px, length ~157px).
+    When `wrist_width` (exact perpendicular forearm width at wrist in px) is provided:
+      1. Caps overall scale proportionally so slender-wristed/gloved characters never get giant palms;
+      2. Smoothly tapers the lower wrist stem (y <= 32) so the wrist base matches `wrist_width` 1:1
+         with a clean tucked fade inside the forearm sleeve/glove cuff (zero overhang or width step!).
     Returns (rgba_uint8, (wrist_cx, wrist_cy)).
     """
     pal = palette or sample_hand_palette(np.zeros((1, 1, 4), dtype=np.uint8))
+    if wrist_width is not None and wrist_width > 8.0:
+        # Proportionally cap palm scale to wrist thickness so fingers never overwhelm slender wrists
+        scale = float(min(scale, (wrist_width / 42.5) * 1.15))
+        scale = float(np.clip(scale, 0.52, 1.45))
+        # Exact X-compression factor at y <= 0 so base wrist width == wrist_width * 0.96 (tucks cleanly inside cuff!)
+        wrist_x_ratio = float(np.clip((wrist_width * 0.96) / (42.5 * scale), 0.55, 1.20))
+    else:
+        wrist_x_ratio = 1.0
+
     W = int(round(190 * scale))
-    H = int(round(210 * scale))
-    cx0, cy0 = 92.0 * scale, 182.0 * scale
+    H = int(round(216 * scale))
+    cx0, cy0 = 92.0 * scale, 186.0 * scale
+
+    def _taper_x(pts_xy: np.ndarray) -> np.ndarray:
+        if abs(wrist_x_ratio - 1.0) < 1e-3:
+            return pts_xy
+        p = pts_xy.copy()
+        # Smoothstep blend from wrist_x_ratio at y <= 0 to 1.0 at y >= 38
+        t = np.clip(p[:, 1] / 38.0, 0.0, 1.0)
+        s = t * t * (3.0 - 2.0 * t)
+        p[:, 0] *= wrist_x_ratio * (1.0 - s) + 1.0 * s
+        return p
 
     def to_hi(pts_xy):
-        out = np.empty_like(pts_xy, dtype=np.float32)
-        out[:, 0] = (cx0 + pts_xy[:, 0] * scale) * ss
-        out[:, 1] = (cy0 - pts_xy[:, 1] * scale) * ss
+        p = _taper_x(pts_xy)
+        out = np.empty_like(p, dtype=np.float32)
+        out[:, 0] = (cx0 + p[:, 0] * scale) * ss
+        out[:, 1] = (cy0 - p[:, 1] * scale) * ss
         return out
 
     # BanG Dream! inspired graceful tapered fanning bishoujo right palm
@@ -174,7 +199,9 @@ def render_waving_hand_r(
     cv2.polylines(line_mask, [np.round(to_hi(outer_pts)).astype(np.int32)], False, 255,
                   max(2, int(round(1.12 * scale * ss))), lineType=cv2.LINE_AA)
     line_f = cv2.GaussianBlur(line_mask.astype(np.float32) / 255.0, (3, 3), 0.55)
-    final_a = np.clip(np.maximum(alpha_f, line_f * 0.90), 0.0, 1.0)
+    # Soft bottom-edge alpha feather over y = -19..-10 so wrist tucks seamlessly inside forearm cuff
+    wrist_fade = np.clip((my + 19.0) / 8.0, 0.0, 1.0)
+    final_a = np.clip(np.maximum(alpha_f, line_f * 0.90), 0.0, 1.0) * wrist_fade
     rgb = rgb * (1.0 - 0.86 * line_f[..., None]) + c_line * (0.86 * line_f[..., None])
 
     hi = np.zeros((H * ss, W * ss, 4), dtype=np.float32)

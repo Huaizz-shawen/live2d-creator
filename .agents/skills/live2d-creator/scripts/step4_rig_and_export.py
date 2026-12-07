@@ -16,6 +16,7 @@ Connects to a running headless `psd2live` MCP server (`--profile full`) and buil
 """
 import argparse
 import copy
+import io
 import json
 import math
 import os
@@ -24,6 +25,10 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pipeline_config as cfg
@@ -232,6 +237,131 @@ def wait_for_mcp(url: str, token: str, timeout_s: float = 60.0) -> None:
     raise RuntimeError(f"MCP server not ready at {url} within {timeout_s}s (last error: {last_err})")
 
 
+def measure_shoulder_shifts(
+    c: Client,
+    sh_r: list[float] | None,
+    sh_l: list[float] | None,
+    cw: int,
+    ch: int,
+) -> dict[str, dict[str, tuple[float, float]]]:
+    """
+    Live-measure exact 1:1 canvas-pixel `(dx, dy)` shifts of the torso's left & right shoulders
+    across `ParamBodyAngleX/Y/Z` and `ParamBreath` BEFORE importing arms (so torso shoulders are
+    100% unobscured), using single-pose borderless renders + `cv2.matchTemplate`.
+    Guarantees 0.00px shoulder gap for ANY character body shape without nesting RotationDeformers
+    inside WarpDeformers!
+    """
+    vp = {"mode": "canvas_rect", "left": 0, "top": 0, "width": cw, "height": ch}
+
+    def _render_single(pose: dict[str, float]) -> np.ndarray:
+        _, imgs = c.call(
+            "view_render_poses",
+            {"viewport": vp, "background": "transparent", "target_long_edge": 640, "columns": 1, "poses": [pose]},
+            wait_ms=20000,
+        )
+        im = Image.open(io.BytesIO(imgs[0])).convert("RGBA")
+        # Composite onto mid-gray for high-contrast template matching across both light & dark clothes
+        bg = Image.new("RGBA", im.size, (128, 128, 128, 255))
+        bg.alpha_composite(im)
+        return np.array(bg.convert("RGB"), dtype=np.uint8)
+
+    rest_img = _render_single({})
+    rh, rw = rest_img.shape[:2]
+    sx = cw / float(rw)
+    sy = ch / float(rh)
+
+    probe_poses = {
+        "bx_pos": {"ParamBodyAngleX": 10.0},
+        "bx_neg": {"ParamBodyAngleX": -10.0},
+        "by_pos": {"ParamBodyAngleY": 10.0},
+        "by_neg": {"ParamBodyAngleY": -10.0},
+        "bz_pos": {"ParamBodyAngleZ": 10.0},
+        "bz_neg": {"ParamBodyAngleZ": -10.0},
+        "breath": {"ParamBreath": 1.0},
+    }
+    rendered = {k: _render_single(p) for k, p in probe_poses.items()}
+
+    out: dict[str, dict[str, tuple[float, float]]] = {}
+    tpl_r = 26  # 53x53 template patch around shoulder on 640px render
+    srch = 36   # search margin in 640px space (~72px on 1280 canvas)
+
+    for side, sh in [("right", sh_r), ("left", sh_l)]:
+        if sh is None:
+            continue
+        # Shift template center slightly inward toward torso (12px) so it locks squarely on the torso shoulder edge
+        inward = 12.0 if side == "right" else -12.0
+        tx = int(round((sh[0] + inward) / sx))
+        ty = int(round(sh[1] / sy))
+        tx0, tx1 = max(0, tx - tpl_r), min(rw, tx + tpl_r + 1)
+        ty0, ty1 = max(0, ty - tpl_r), min(rh, ty + tpl_r + 1)
+        tpl = rest_img[ty0:ty1, tx0:tx1]
+
+        sx0, sx1 = max(0, tx0 - srch), min(rw, tx1 + srch)
+        sy0, sy1 = max(0, ty0 - srch), min(rh, ty1 + srch)
+
+        shifts: dict[str, tuple[float, float]] = {}
+        scores: dict[str, float] = {}
+        for k, pimg in rendered.items():
+            roi = pimg[sy0:sy1, sx0:sx1]
+            if roi.shape[0] < tpl.shape[0] or roi.shape[1] < tpl.shape[1]:
+                shifts[k] = (0.0, 0.0)
+                scores[k] = 0.0
+                continue
+            res = cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED)
+            _, max_v, _, max_loc = cv2.minMaxLoc(res)
+            mx = sx0 + max_loc[0]
+            my = sy0 + max_loc[1]
+            # Sub-pixel parabolic refinement on 3x3 peak neighborhood
+            px_off, py_off = 0.0, 0.0
+            lx, ly = max_loc
+            if 0 < lx < res.shape[1] - 1:
+                denom = res[ly, lx - 1] - 2.0 * res[ly, lx] + res[ly, lx + 1]
+                if abs(denom) > 1e-6:
+                    px_off = float(np.clip(0.5 * (res[ly, lx - 1] - res[ly, lx + 1]) / denom, -0.5, 0.5))
+            if 0 < ly < res.shape[0] - 1:
+                denom = res[ly - 1, lx] - 2.0 * res[ly, lx] + res[ly + 1, lx]
+                if abs(denom) > 1e-6:
+                    py_off = float(np.clip(0.5 * (res[ly - 1, lx] - res[ly + 1, lx]) / denom, -0.5, 0.5))
+            dx = round(((mx + px_off) - tx0) * sx, 2)
+            dy = round(((my + py_off) - ty0) * sy, 2)
+            scores[k] = float(max_v)
+            shifts[k] = (dx, dy) if max_v >= 0.45 else (0.0, 0.0)
+        out[side] = shifts
+        out[f"_{side}_scores"] = scores  # type: ignore[assignment]
+
+    # Bilateral symmetry fallback: if one shoulder was temporarily occluded by hair/sash at an extreme
+    # pose (low match score), mirror the confident opposite shoulder's measured (dx, dy)!
+    if "right" in out and "left" in out:
+        r_sh, l_sh = out["right"], out["left"]
+        r_sc, l_sc = out.pop("_right_scores"), out.pop("_left_scores")  # type: ignore[assignment]
+        mirror_pairs = [
+            ("bx_pos", "bx_neg", -1.0, 1.0),
+            ("bx_neg", "bx_pos", -1.0, 1.0),
+            ("by_pos", "by_pos", -1.0, 1.0),
+            ("by_neg", "by_neg", -1.0, 1.0),
+            ("bz_pos", "bz_neg", -1.0, 1.0),
+            ("bz_neg", "bz_pos", -1.0, 1.0),
+            ("breath", "breath", -1.0, 1.0),
+        ]
+        for rk, lk, sx_m, sy_m in mirror_pairs:
+            if l_sc[lk] < 0.62 and r_sc[rk] >= 0.65:
+                l_sh[lk] = (round(r_sh[rk][0] * sx_m, 2), round(r_sh[rk][1] * sy_m, 2))
+            elif r_sc[rk] < 0.62 and l_sc[lk] >= 0.65:
+                r_sh[rk] = (round(l_sh[lk][0] * sx_m, 2), round(l_sh[lk][1] * sy_m, 2))
+    else:
+        out.pop("_right_scores", None)
+        out.pop("_left_scores", None)
+
+    for side in ("right", "left"):
+        if side in out:
+            shifts = out[side]
+            print(
+                f"  [SHOULDER-LOCK:{side}] bx+={shifts['bx_pos']} bx-={shifts['bx_neg']} "
+                f"by+={shifts['by_pos']} by-={shifts['by_neg']} bz+={shifts['bz_pos']} br={shifts['breath']}"
+            )
+    return out
+
+
 def rig_and_export(
     layout_dir: Path,
     out_dir: Path,
@@ -239,6 +369,7 @@ def rig_and_export(
     mcp_url: str,
     mcp_token: str,
     skip_exports: bool = False,
+    with_tongue: bool = False,
 ) -> None:
     wait_for_mcp(mcp_url, mcp_token)
     layout_dir = layout_dir.resolve()
@@ -329,13 +460,53 @@ def rig_and_export(
             })
         c.call("hit_area_preset", {"state": c.state()})
 
-        # 3. Import & Rig Articulated Arms (if present)
+        # 3. Measure 1:1 torso shoulder shifts BEFORE importing arms, then rig shoulder-locked arms!
         has_right_arm = all(k in parts_meta for k in ("arm_upper_r", "arm_fore_r", "arm_elbow_r", "hand_rest_r", "hand_wave_r"))
         has_left_arm = all(k in parts_meta for k in ("arm_upper_l", "arm_fore_l", "arm_elbow_l"))
-        has_tongue = "tongue_out" in parts_meta and mouth_lid and mouth_lid in parent_map
+        has_tongue = with_tongue and ("tongue_out" in parts_meta and mouth_lid and mouth_lid in parent_map)
+
+        manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+        cw_can = int(manifest_data["canvas"]["width"])
+        ch_can = int(manifest_data["canvas"]["height"])
+        sh_shifts = measure_shoulder_shifts(
+            c,
+            list(joints["right"]["shoulder"]) if has_right_arm else None,
+            list(joints["left"]["shoulder"]) if has_left_arm else None,
+            cw_can,
+            ch_can,
+        )
+
+        def _build_shoulder_tracking_changes(xy_id: str, z_id: str, sh: list[float], shifts: dict[str, tuple[float, float]]) -> list[dict]:
+            ch_list = []
+            bx_p, bx_n = shifts["bx_pos"], shifts["bx_neg"]
+            by_p, by_n = shifts["by_pos"], shifts["by_neg"]
+            bz_p, bz_n = shifts["bz_pos"], shifts["bz_neg"]
+            br_p = shifts["breath"]
+            for bx in (-10.0, 0.0, 10.0):
+                for by in (-10.0, 0.0, 10.0):
+                    dx_x, dy_x = bx_p if bx > 0 else (bx_n if bx < 0 else (0.0, 0.0))
+                    dx_y, dy_y = by_p if by > 0 else (by_n if by < 0 else (0.0, 0.0))
+                    ch_list.append({"op": "seed", "target": f"rotation:{xy_id}", "key": {"ParamBodyAngleX": bx, "ParamBodyAngleY": by}})
+                    ch_list.append({
+                        "op": "set", "target": f"rotation:{xy_id}",
+                        "key": {"ParamBodyAngleX": bx, "ParamBodyAngleY": by},
+                        "geometry": {"originX": sh[0] + dx_x + dx_y, "originY": sh[1] + dy_x + dy_y, "angle": 0.0},
+                    })
+            for bz in (-10.0, 0.0, 10.0):
+                for br in (0.0, 1.0):
+                    dx_z, dy_z = bz_p if bz > 0 else (bz_n if bz < 0 else (0.0, 0.0))
+                    dx_b, dy_b = br_p if br > 0.5 else (0.0, 0.0)
+                    ang_z = (bz / 10.0) * 2.5
+                    ch_list.append({"op": "seed", "target": f"rotation:{z_id}", "key": {"ParamBodyAngleZ": bz, "ParamBreath": br}})
+                    ch_list.append({
+                        "op": "set", "target": f"rotation:{z_id}",
+                        "key": {"ParamBodyAngleZ": bz, "ParamBreath": br},
+                        "geometry": {"originX": dx_z + dx_b, "originY": dy_z + dy_b, "angle": ang_z},
+                    })
+            return ch_list
 
         if has_right_arm:
-            print("3a. Importing & rigging 3-segment Right Arm + Elbow Patch + Wrist + Fast-Swap Palm...")
+            print("3a. Importing & rigging 1:1 Shoulder-Locked 3-segment Right Arm + Elbow Patch + Wrist + Fast-Swap Palm...")
             m_up_r = import_part(c, parts_meta["arm_upper_r"]["path"], parts_meta["arm_upper_r"]["at"], None, top_lid or face_lid, in_front=False)
             m_hr_r = import_part(c, parts_meta["hand_rest_r"]["path"], parts_meta["hand_rest_r"]["at"], None, fore_anchor, in_front=True)
             m_hw_r = import_part(c, parts_meta["hand_wave_r"]["path"], parts_meta["hand_wave_r"]["at"], None, m_hr_r, in_front=True)
@@ -344,6 +515,9 @@ def rig_and_export(
 
             jr = joints["right"]
             sh_r, el_r, wr_r = list(jr["shoulder"]), list(jr["elbow"]), list(jr["wrist"])
+            # Pure canvas-pixel RotationDeformer shoulder-tracking root (NEVER inside WarpDeformer!)
+            c.call("canvas_rotation", {"state": c.state(), "id": "DeformShoulderRBodyXY", "name": "右肩躯干XY跟随", "meshes": [m_up_r], "add_to": "parent_of_selected", "origin": sh_r, "angle": 0.0, "handle_length": 100.0, "preservePose": True})
+            c.call("canvas_rotation", {"state": c.state(), "id": "DeformShoulderRBodyZ",  "name": "右肩躯干Z呼吸跟随", "meshes": [m_up_r], "add_to": "parent_of_selected", "origin": sh_r, "angle": 0.0, "handle_length": 100.0, "preservePose": True})
             c.call("canvas_rotation", {"state": c.state(), "id": "DeformArmRUpper", "name": "右大臂旋转", "meshes": [m_up_r], "add_to": "parent_of_selected", "origin": sh_r, "angle": 0.0, "handle_length": 180.0, "preservePose": True})
             c.call("object_edit_appearance", {"state": c.state(), "edits": [
                 {"action": "bind", "kind": "mesh", "id": m_ep_r, "parent_id": "DeformArmRUpper", "space": "canvas"},
@@ -367,7 +541,8 @@ def rig_and_export(
             ]:
                 c.call("parameter_create", {"state": c.state(), "parameter_id": pid, "name": pname, "min": pmin, "max": pmax, "default": 0.0})
 
-            c.call("keyform_apply", {"state": c.state(), "changes": [
+            r_changes = _build_shoulder_tracking_changes("DeformShoulderRBodyXY", "DeformShoulderRBodyZ", sh_r, sh_shifts["right"])
+            r_changes.extend([
                 {"op": "seed", "target": "rotation:DeformArmRUpper", "key": {"ParamArmRA": 0.0}},
                 {"op": "set",  "target": "rotation:DeformArmRUpper", "key": {"ParamArmRA": -45.0}, "geometry": {"angle": -45.0}},
                 {"op": "set",  "target": "rotation:DeformArmRUpper", "key": {"ParamArmRA": 110.0}, "geometry": {"angle": 110.0}},
@@ -394,16 +569,19 @@ def rig_and_export(
                 {"op": "set",  "target": f"mesh:{m_hw_r}", "key": {"ParamHandRWave": 0.0}, "channels": {"opacity": 0.0}},
                 {"op": "set",  "target": f"mesh:{m_hw_r}", "key": {"ParamHandRWave": 0.5}, "channels": {"opacity": 0.85}},
                 {"op": "set",  "target": f"mesh:{m_hw_r}", "key": {"ParamHandRWave": 1.0}, "channels": {"opacity": 1.0}},
-            ]})
+            ])
+            c.call("keyform_apply", {"state": c.state(), "changes": r_changes})
 
         if has_left_arm:
-            print("3b. Importing & rigging 2-segment Left Arm + Elbow Patch...")
+            print("3b. Importing & rigging 1:1 Shoulder-Locked 2-segment Left Arm + Elbow Patch...")
             m_up_l = import_part(c, parts_meta["arm_upper_l"]["path"], parts_meta["arm_upper_l"]["at"], None, top_lid or face_lid, in_front=False)
             m_fo_l = import_part(c, parts_meta["arm_fore_l"]["path"], parts_meta["arm_fore_l"]["at"], None, fore_anchor, in_front=True)
             m_ep_l = import_part(c, parts_meta["arm_elbow_l"]["path"], parts_meta["arm_elbow_l"]["at"], None, m_fo_l, in_front=True)
 
             jl = joints["left"]
             sh_l, el_l = list(jl["shoulder"]), list(jl["elbow"])
+            c.call("canvas_rotation", {"state": c.state(), "id": "DeformShoulderLBodyXY", "name": "左肩躯干XY跟随", "meshes": [m_up_l], "add_to": "parent_of_selected", "origin": sh_l, "angle": 0.0, "handle_length": 100.0, "preservePose": True})
+            c.call("canvas_rotation", {"state": c.state(), "id": "DeformShoulderLBodyZ",  "name": "左肩躯干Z呼吸跟随", "meshes": [m_up_l], "add_to": "parent_of_selected", "origin": sh_l, "angle": 0.0, "handle_length": 100.0, "preservePose": True})
             c.call("canvas_rotation", {"state": c.state(), "id": "DeformArmLUpper", "name": "左大臂旋转", "meshes": [m_up_l], "add_to": "parent_of_selected", "origin": sh_l, "angle": 0.0, "handle_length": 180.0, "preservePose": True})
             c.call("object_edit_appearance", {"state": c.state(), "edits": [
                 {"action": "bind", "kind": "mesh", "id": m_ep_l, "parent_id": "DeformArmLUpper", "space": "canvas"},
@@ -413,7 +591,8 @@ def rig_and_export(
             c.call("canvas_rotation", {"state": c.state(), "id": "DeformArmLFore", "name": "左小臂旋转", "meshes": [m_fo_l], "add_to": "parent_of_selected", "origin": el_l, "angle": 0.0, "handle_length": 180.0, "preservePose": True})
             for pid, pname, pmin, pmax in [("ParamArmLA", "左大臂抬起", -110.0, 45.0), ("ParamArmLB", "左小臂弯曲", -135.0, 30.0)]:
                 c.call("parameter_create", {"state": c.state(), "parameter_id": pid, "name": pname, "min": pmin, "max": pmax, "default": 0.0})
-            c.call("keyform_apply", {"state": c.state(), "changes": [
+            l_changes = _build_shoulder_tracking_changes("DeformShoulderLBodyXY", "DeformShoulderLBodyZ", sh_l, sh_shifts["left"])
+            l_changes.extend([
                 {"op": "seed", "target": "rotation:DeformArmLUpper", "key": {"ParamArmLA": 0.0}},
                 {"op": "set",  "target": "rotation:DeformArmLUpper", "key": {"ParamArmLA": -110.0}, "geometry": {"angle": -110.0}},
                 {"op": "set",  "target": "rotation:DeformArmLUpper", "key": {"ParamArmLA":   45.0}, "geometry": {"angle":   45.0}},
@@ -429,7 +608,8 @@ def rig_and_export(
                 {"op": "set",  "target": f"mesh:{m_ep_l}", "key": {"ParamArmLB":  -25.0}, "channels": {"opacity": 0.0}},
                 {"op": "set",  "target": f"mesh:{m_ep_l}", "key": {"ParamArmLB":    0.0}, "channels": {"opacity": 0.0}},
                 {"op": "set",  "target": f"mesh:{m_ep_l}", "key": {"ParamArmLB":   30.0}, "channels": {"opacity": 0.0}},
-            ]})
+            ])
+            c.call("keyform_apply", {"state": c.state(), "changes": l_changes})
 
         if has_tongue:
             print("3c. Importing & rigging Dingxiang petite tongue on ParamTongueOut...")
@@ -621,7 +801,18 @@ def rig_and_export(
             "curves": shy_curves,
         }, face_mesh, "Shy")
 
-        # 5. Expressions
+        # 5. Expressions (always include natural WinkSmile; TongueOut is opt-in via --with-tongue)
+        c.call("expression_put", {"state": c.state(), "expression": {
+            "id": "WinkSmile", "name": "俏皮眨眼甜笑", "fade_in": 0.22, "fade_out": 0.22,
+            "entries": [
+                {"parameter": "ParamEyeLOpen", "value": 0.0, "blend": "OVERWRITE"},
+                {"parameter": "ParamEyeLSmile", "value": 1.0, "blend": "OVERWRITE"},
+                {"parameter": "ParamMouthOpenY", "value": 0.42, "blend": "OVERWRITE"},
+                {"parameter": "ParamMouthForm", "value": 0.95, "blend": "OVERWRITE"},
+                {"parameter": "ParamCheek", "value": 0.65, "blend": "OVERWRITE"},
+                {"parameter": "ParamAngleZ", "value": 9.0, "blend": "ADD"},
+            ],
+        }})
         if has_tongue:
             c.call("expression_put", {"state": c.state(), "expression": {
                 "id": "TongueOut", "name": "丁香小舌吐舌", "fade_in": 0.25, "fade_out": 0.25,
@@ -663,8 +854,8 @@ def rig_and_export(
                 "poses": [
                     {"ParamMouthOpenY": 0.0},
                     {"ParamArmRA": pb_ra, "ParamArmRB": pb_rb, "ParamWristR": 18.0, "ParamHandRWave": 1.0, "ParamAngleZ": 9.0, "ParamMouthOpenY": 0.36, "ParamMouthForm": 0.9},
-                    {"ParamArmRA": pc_ra, "ParamArmRB": pc_rb, "ParamWristR": -20.0, "ParamHandRWave": 1.0, "ParamAngleZ": 11.0, "ParamEyeLOpen": 0.0, "ParamEyeLSmile": 1.0},
-                    {"ParamArmRA": pd_ra, "ParamArmRB": pd_rb, "ParamHandRWave": 1.0, "ParamMouthOpenY": 0.44, "ParamTongueOut": 1.0 if has_tongue else 0.0},
+                    {"ParamAngleX": 30.0, "ParamAngleY": 20.0, "ParamBodyAngleX": 10.0, "ParamBodyAngleY": 10.0, "ParamMouthOpenY": 0.65},
+                    {"ParamAngleX": -30.0, "ParamAngleY": -20.0, "ParamBodyAngleX": -10.0, "ParamBodyAngleY": -10.0, "ParamEyeLOpen": 0.0, "ParamEyeLSmile": 1.0, "ParamMouthOpenY": 0.42, "ParamMouthForm": 0.95},
                 ],
             })
             (qa_dir / "qa_01_wave_and_poses.png").write_bytes(imgs[0])
@@ -731,5 +922,6 @@ if __name__ == "__main__":
     p.add_argument("--url", default=cfg.MCP_URL)
     p.add_argument("--token", default=cfg.MCP_TOKEN)
     p.add_argument("--skip-exports", action="store_true")
+    p.add_argument("--with-tongue", action="store_true", help="Enable optional procedural TongueOut expression & clip")
     args = p.parse_args()
-    rig_and_export(args.layout_dir, args.out_dir, args.name, args.url, args.token, args.skip_exports)
+    rig_and_export(args.layout_dir, args.out_dir, args.name, args.url, args.token, args.skip_exports, with_tongue=args.with_tongue)

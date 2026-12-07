@@ -88,6 +88,7 @@ def main():
     p.add_argument("--port", type=int, default=cfg.MCP_PORT)
     p.add_argument("--token", default=cfg.MCP_TOKEN)
     p.add_argument("--skip-exports", action="store_true")
+    p.add_argument("--with-tongue", action="store_true", help="Enable optional procedural TongueOut expression")
     args = p.parse_args()
 
     proj_dir = args.project_dir.resolve()
@@ -123,7 +124,7 @@ def main():
     try:
         proc = start_mcp_server(args.port, args.token, model_dir / "mcp_store")
         url = f"http://127.0.0.1:{args.port}/mcp"
-        rig_and_export(layout_dir, model_dir, args.name, url, args.token, skip_exports=args.skip_exports)
+        rig_and_export(layout_dir, model_dir, args.name, url, args.token, skip_exports=args.skip_exports, with_tongue=args.with_tongue)
     finally:
         stop_mcp_server(proc)
 

@@ -467,42 +467,126 @@ def split_bilateral(full_rgba: np.ndarray, base_name: str, base_tags: list[str])
     ]
 
 
+def strip_mouth_skin_halo(mouth_full: np.ndarray, face_full: np.ndarray | None = None) -> np.ndarray:
+    """
+    Remove exterior facial skin padding that `See-through` (especially the 2x Head Pass)
+    often bakes around the `mouth` layer. Keeping facial skin inside `mouth` causes:
+      1. A bright peach donut halo around the mouth whenever `gloom`/`shy`/`angry` tints `face`;
+      2. A pale skin smudge leaking into `tooth-t` above the upper lip.
+
+    Preserves 100% of the dark lip outline, warm dark oral cavity, pink tongue, and crisp white
+    upper teeth while clearing surrounding flat facial skin pixels to alpha = 0.
+    """
+    ys, xs = np.where(mouth_full[..., 3] > 20)
+    if len(ys) < 25:
+        return mouth_full
+    h, w = mouth_full.shape[:2]
+    x0, x1 = max(0, int(xs.min()) - 2), min(w, int(xs.max()) + 3)
+    y0, y1 = max(0, int(ys.min()) - 2), min(h, int(ys.max()) + 3)
+    crop = mouth_full[y0:y1, x0:x1].copy()
+    ch_c, cw_c = crop.shape[:2]
+    rgb = crop[..., :3].astype(np.float32)
+    a = crop[..., 3].astype(np.float32)
+    lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+
+    # Sample surrounding facial skin color from face layer around mouth (or outer 3px ring of mouth crop)
+    skin_rgb = None
+    if face_full is not None:
+        face_crop = face_full[y0:y1, x0:x1]
+        fm = face_crop[..., 3] > 180
+        if int(fm.sum()) >= 40:
+            skin_rgb = np.median(face_crop[fm, :3].astype(np.float32), axis=0)
+    if skin_rgb is None:
+        solid = a > 120
+        ring = solid & (~ndimage.binary_erosion(solid, iterations=3))
+        if int(ring.sum()) >= 20:
+            skin_rgb = np.median(rgb[ring], axis=0)
+        else:
+            return mouth_full
+
+    skin_lum = float(0.299 * skin_rgb[0] + 0.587 * skin_rgb[1] + 0.114 * skin_rgb[2])
+    skin_rg = float(skin_rgb[0] - skin_rgb[1])
+    skin_dist = np.linalg.norm(rgb - skin_rgb[None, None, :], axis=2)
+
+    # True mouth interior & lip outline pixels differ sharply from flat facial skin:
+    # - dark lip outline & crimson oral cavity: lum < skin_lum - 18
+    # - rosy pink inner tongue: (R - G) > skin_rg + 18 and lum < skin_lum - 8
+    # - pure white teeth (much cooler/whiter than warm peach skin): min_c >= 210 and (R - B) <= 20
+    rg = rgb[..., 0] - rgb[..., 1]
+    rb = rgb[..., 0] - rgb[..., 2]
+    min_c = rgb.min(axis=2)
+    is_mouth_feat = (a > 60) & (
+        (lum < skin_lum - 18.0)
+        | ((rg > skin_rg + 18.0) & (lum < skin_lum - 8.0))
+        | ((min_c >= 210.0) & (rb <= 20.0) & (skin_dist > 22.0))
+        | (skin_dist > 40.0)
+    )
+    # Remove tiny isolated specks (e.g. bright lower-lip skin specular dot detached from mouth)
+    lbl, n = ndimage.label(is_mouth_feat)
+    if n == 0:
+        return mouth_full
+    counts = np.bincount(lbl.ravel()); counts[0] = 0
+    best = int(counts.argmax())
+    if counts[best] < 35:
+        return mouth_full
+    core = ndimage.binary_fill_holes(lbl == best)
+    # Keep crisp 1px anti-aliased lip transition right on the lip outline, zero exterior skin!
+    dil1 = ndimage.binary_dilation(core, iterations=1) & (a > 30)
+    clean_a = np.zeros((ch_c, cw_c), dtype=np.float32)
+    clean_a[core] = a[core]
+    edge = dil1 & (~core)
+    # Feather edge proportionally to how non-skin it is (lip anti-alias kept, flat skin dropped)
+    edge_w = np.clip((skin_dist[edge] - 10.0) / 28.0, 0.0, 0.75)
+    clean_a[edge] = a[edge] * edge_w
+
+    crop[..., 3] = np.round(clean_a).astype(np.uint8)
+    crop[crop[..., 3] < 6] = 0
+    out = np.zeros_like(mouth_full)
+    out[y0:y1, x0:x1] = crop
+    trimmed = int((a > 60).sum()) - int((clean_a > 60).sum())
+    if trimmed > 20:
+        print(f"  [MOUTH-HALO] Trimmed {trimmed}px exterior facial skin halo from mouth layer!")
+    return out
+
+
 def split_mouth_three_layers(mouth_rgba: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Split open mouth crop into (cavity, teeth, inner_tongue, sampled_tongue_pink)."""
+    """Split skin-halo-free open mouth crop into (cavity, teeth, inner_tongue, sampled_tongue_pink)."""
     h, w = mouth_rgba.shape[:2]
     rgb = mouth_rgba[..., :3].astype(np.float32)
     a = mouth_rgba[..., 3].astype(np.float32)
     yy, xx = np.indices((h, w))
+    lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+    rb = rgb[..., 0] - rgb[..., 2]
 
-    # 1. Upper teeth (top 30% bright white band)
+    # 1. Upper teeth (top 38% strictly pure-white teeth band inside mouth; never peach skin!)
     min_c = rgb.min(axis=2)
-    t_y0, t_y1 = max(1, int(h * 0.08)), max(4, int(h * 0.30))
-    teeth_raw = (yy >= t_y0) & (yy <= t_y1) & (min_c >= 200) & (a > 120)
+    t_y0, t_y1 = max(0, int(h * 0.04)), max(4, int(h * 0.38))
+    teeth_raw = (yy >= t_y0) & (yy <= t_y1) & (min_c >= 198) & (rb <= 26.0) & (a > 120)
     lbl, n = ndimage.label(teeth_raw)
     if n > 0:
         counts = np.bincount(lbl.ravel()); counts[0] = 0
         teeth_core = lbl == counts.argmax()
     else:
         teeth_core = teeth_raw
-    teeth_soft = (yy >= t_y0) & (yy <= t_y1 + 2) & (min_c >= 168) & (a > 80) & ndimage.binary_dilation(teeth_core, iterations=1)
+    teeth_soft = (yy >= t_y0) & (yy <= t_y1 + 2) & (min_c >= 165) & (rb <= 34.0) & (a > 80) & ndimage.binary_dilation(teeth_core, iterations=1)
     teeth_a = np.zeros((h, w), dtype=np.float32)
     teeth_a[teeth_core] = a[teeth_core]
     fringe = teeth_soft & (~teeth_core)
-    teeth_a[fringe] = np.clip((min_c[fringe] - 165.0) / 45.0, 0.0, 1.0) * a[fringe]
+    teeth_a[fringe] = np.clip((min_c[fringe] - 160.0) / 45.0, 0.0, 1.0) * a[fringe]
     teeth_rgba = np.zeros_like(mouth_rgba)
     teeth_rgba[..., :3] = np.clip(rgb, 0, 255).astype(np.uint8)
     teeth_rgba[teeth_a > 10, :3] = np.clip(rgb[teeth_a > 10] * 1.03, 0, 255).astype(np.uint8)
     teeth_rgba[..., 3] = np.round(teeth_a).astype(np.uint8)
 
-    # 2. Inner mouth tongue (proportional ellipse in lower half)
-    center_sample = (yy >= int(h * 0.45)) & (yy <= int(h * 0.78)) & (xx >= int(w * 0.30)) & (xx <= int(w * 0.70)) & (a > 180)
-    t_col = np.median(rgb[center_sample], axis=0) if center_sample.any() else np.array([236.0, 156.0, 152.0], dtype=np.float32)
-    t_top_col = t_col * 0.86
-    t_edge_col = np.clip(t_col * np.array([0.74, 0.58, 0.58], dtype=np.float32), 0, 255)
-    cx, cy = w * 0.5, h * 0.65
-    rx, ry = w * 0.335, h * 0.315
+    # 2. Inner mouth tongue (proportional ellipse in lower half, clipped to mouth silhouette!)
+    center_sample = (yy >= int(h * 0.42)) & (yy <= int(h * 0.82)) & (xx >= int(w * 0.25)) & (xx <= int(w * 0.75)) & (a > 160) & (lum > 110.0) & (rb >= 22.0)
+    t_col = np.median(rgb[center_sample], axis=0) if center_sample.any() else np.array([232.0, 146.0, 148.0], dtype=np.float32)
+    t_top_col = t_col * 0.84
+    t_edge_col = np.clip(t_col * np.array([0.72, 0.54, 0.56], dtype=np.float32), 0, 255)
+    cx, cy = w * 0.5, h * 0.68
+    rx, ry = w * 0.36, h * 0.34
     dist = np.sqrt(((xx - cx) / max(rx, 1.0)) ** 2 + ((yy - cy) / max(ry, 1.0)) ** 2)
-    t_alpha = np.clip((1.05 - dist) / 0.14, 0.0, 1.0) * 255.0
+    t_alpha = np.clip((1.05 - dist) / 0.14, 0.0, 1.0) * a
     grad = np.clip((yy - (cy - ry)) / max(1.0, 2.0 * ry), 0.0, 1.0)[..., None]
     t_rgb = t_top_col[None, None, :] * (1.0 - grad) + t_col[None, None, :] * grad
     rim = np.clip((dist - 0.84) / 0.18, 0.0, 1.0)[..., None]
@@ -512,14 +596,28 @@ def split_mouth_three_layers(mouth_rgba: np.ndarray) -> tuple[np.ndarray, np.nda
     tongue_rgba[..., 3] = np.round(t_alpha).astype(np.uint8)
     tongue_rgba[tongue_rgba[..., 3] < 4] = 0
 
-    # 3. Clean oral cavity background
-    cav_sample = (yy >= int(h * 0.22)) & (yy <= int(h * 0.38)) & ((xx <= int(w * 0.22)) | (xx >= int(w * 0.78))) & (a > 180)
-    cav_col = np.median(rgb[cav_sample], axis=0) if cav_sample.any() else np.array([145.0, 74.0, 70.0], dtype=np.float32)
-    inner_mask = ndimage.binary_erosion(a > 120, iterations=3)
-    v_grad = np.clip((yy - 5.0) / max(1.0, h - 10.0), 0.0, 1.0)[..., None]
-    cav_fill = (cav_col * 0.78)[None, None, :] * (1.0 - v_grad) + (cav_col * 1.08)[None, None, :] * v_grad
+    # 3. Clean warm dark-crimson oral cavity background (NEVER sample pale facial skin!)
+    opaque_m = a > 150
+    if opaque_m.any():
+        dark_thresh = float(np.percentile(lum[opaque_m], 30))
+        cav_sample = opaque_m & (lum <= min(dark_thresh + 8.0, 145.0)) & (lum >= 35.0)
+    else:
+        cav_sample = np.zeros((h, w), dtype=bool)
+    if cav_sample.any():
+        cav_col = np.median(rgb[cav_sample], axis=0)
+        # Ensure oral cavity stays genuinely dark warm crimson (never bright beige/skin)
+        c_lum = float(0.299 * cav_col[0] + 0.587 * cav_col[1] + 0.114 * cav_col[2])
+        if c_lum > 125.0:
+            cav_col = cav_col * (110.0 / c_lum)
+    else:
+        cav_col = np.array([128.0, 62.0, 62.0], dtype=np.float32)
+
+    inner_mask = ndimage.binary_erosion(a > 100, iterations=2)
+    v_grad = np.clip((yy - 3.0) / max(1.0, h - 6.0), 0.0, 1.0)[..., None]
+    cav_fill = (cav_col * 0.78)[None, None, :] * (1.0 - v_grad) + (cav_col * 1.12)[None, None, :] * v_grad
     soft_inner = cv2.GaussianBlur(inner_mask.astype(np.float32), (5, 5), 0)[..., None]
     cavity_rgba = mouth_rgba.copy()
+    # Also darken any residual bright teeth/skin inside cavity_rgba so cavity stays uniformly rich
     cavity_rgba[..., :3] = np.clip(np.round(rgb * (1.0 - soft_inner) + cav_fill * soft_inner), 0, 255).astype(np.uint8)
     return cavity_rgba, teeth_rgba, tongue_rgba, t_col
 
@@ -1231,17 +1329,38 @@ def build_commercial_layout(
             assert hand_rest is not None
             save_imported_part("hand_rest_r", "imp_hand_rest-r", hand_rest)
 
-            # Generate palette-matched & size-matched BanG-Dream-style open waving RIGHT palm!
+            # Measure exact perpendicular forearm width right at the wrist so waving hand plugs 1:1 with zero overhang!
+            el_pt, wr_pt = geom["elbow"], geom["wrist"]
+            dx_fw, dy_fw = el_pt[0] - wr_pt[0], el_pt[1] - wr_pt[1]
+            L_fw = max(1.0, math.hypot(dx_fw, dy_fw))
+            ux_fw, uy_fw = dx_fw / L_fw, dy_fw / L_fw
+            px_fw, py_fw = -uy_fw, ux_fw
+            ts_fw = np.linspace(-60.0, 60.0, 241)
+            cx_fw, cy_fw = wr_pt[0] + ux_fw * 6.0, wr_pt[1] + uy_fw * 6.0
+            xs_fw = np.round(cx_fw + px_fw * ts_fw).astype(int)
+            ys_fw = np.round(cy_fw + py_fw * ts_fw).astype(int)
+            ok_fw = (xs_fw >= 0) & (xs_fw < cw) & (ys_fw >= 0) & (ys_fw < ch)
+            hit_fw = np.zeros_like(ok_fw)
+            hit_fw[ok_fw] = fo[ys_fw[ok_fw], xs_fw[ok_fw], 3] > 60
+            wrist_w_perp = float(ts_fw[hit_fw].max() - ts_fw[hit_fw].min()) if hit_fw.any() else float(geom["wrist_width"])
+            geom["wrist_width_perp"] = round(wrist_w_perp, 1)
+
+            # Generate palette-matched & 1:1 wrist-width-locked BanG-Dream-style open waving RIGHT palm!
             pal = sample_hand_palette(hand_rest)
             hand_scale = float(np.clip(geom["hand_length"] / 162.0, 0.65, 1.45))
-            hand_arr, (wcx, wcy) = render_waving_hand_r(dbg_dir / "hand_wave_r_upright.png", palette=pal, scale=hand_scale)
+            hand_arr, (wcx, wcy) = render_waving_hand_r(
+                dbg_dir / "hand_wave_r_upright.png",
+                palette=pal,
+                scale=hand_scale,
+                wrist_width=wrist_w_perp,
+            )
             wr = tuple(geom["wrist"])
             hand_canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
             hand_canvas.alpha_composite(Image.fromarray(hand_arr, "RGBA"), (int(round(wr[0] - wcx)), int(round(wr[1] - wcy))))
             rot_deg = -float(geom["forearm_cw_from_up"])
             hand_wave_rest = np.array(hand_canvas.rotate(rot_deg, resample=Image.Resampling.BICUBIC, center=wr))
             save_imported_part("hand_wave_r", "imp_hand_wave-r", hand_wave_rest)
-            print(f"  [ARM-R] auto shoulder={geom['shoulder']} elbow={geom['elbow']} wrist={geom['wrist']} R_up={geom['R_up']} hand_scale={hand_scale:.2f}")
+            print(f"  [ARM-R] auto shoulder={geom['shoulder']} elbow={geom['elbow']} wrist={geom['wrist']} R_up={geom['R_up']} wrist_w={wrist_w_perp:.1f}px hand_scale={hand_scale:.2f}")
 
             # Debug visualization: elbow bent 120° + waving palm on white background!
             el = tuple(geom["elbow"])
@@ -1313,7 +1432,9 @@ def build_commercial_layout(
                 base_layers_spec.append((next_id(sub_name), sub_name, sub_tags, "body", sub_full, opacity))
 
         elif key == "mouth":
-            mc = tight_crop(full, pad=2)
+            # Strip exterior facial skin padding so gloom/shy/angry face tints NEVER leave a glowing peach halo!
+            full_clean = strip_mouth_skin_halo(full, face_full=by_name.get("face"))
+            mc = tight_crop(full_clean, pad=1)
             if mc is None:
                 continue
             m_crop, m_rect = mc
