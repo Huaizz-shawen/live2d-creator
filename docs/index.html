@@ -263,6 +263,11 @@
             <input id="sl-puff" type="range" min="0" max="1" step="0.01" value="0">
             <span class="val" id="v-puff">0.00</span>
           </label>
+          <label class="slider-row">
+            <span>飞机耳</span>
+            <input id="sl-ear" type="range" min="0" max="1" step="0.01" value="0">
+            <span class="val" id="v-ear">0.00</span>
+          </label>
         </div>
       </div>
 
@@ -291,18 +296,20 @@ const CHARACTERS = [
     id: "dudu",
     name: "dudu · 偶像猫娘",
     short: "dudu",
-    sub: "v3.1 Tier 1",
-    tier: "v3.1 Tier 1",
-    spec: "83 参数 · 17 物理 · 2×脸部精拆",
-    desc: "由单张舞台图经 v3.1 全自动流水线生成：透明底锚点、双尺度 2× 脸部精拆、高腰燕尾裙后摆分离、1:1 肩锁三段招手与俏皮眨眼甜笑，12/12 门禁全绿。",
+    sub: "v3.2 Tier 2",
+    tier: "v3.2 Tier 2",
+    spec: "134 参数 · 43 物理 · 11 股柔顺发丝 + 16 组表情",
+    desc: "二阶段面部精修旗舰版：11 股交错柔顺发丝 + 透眉刘海、哭红眼眶含泪、泪光温柔笑、Q 弹猫耳与委屈飞机耳、2D 果冻眼高光、偶像星星眼/爱心眼/黑化眼、真实鼓腮、多节颈椎 + 9 轴下巴影与 1:1 肩锁双臂。",
     bundle: "stage/models/dudu.p2lrt",
     icon: "stage/models/dudu.png",
     expLabels: {
       smile: "微笑", sad: "悲伤", angry: "生气", surprised: "惊讶",
       shy: "害羞", sleepy: "困倦", gloom: "阴沉",
-      WinkSmile: "俏皮眨眼甜笑", WavePose: "挥手打招呼",
+      TearyRedEyes: "哭红眼眶含泪", TearySmile: "泪光温柔笑", CatEarsDroop: "委屈飞机耳",
+      WinkSmile: "俏皮眨眼甜笑", StarryIdolEyes: "偶像星星眼", HeartIdolEyes: "心动爱心眼",
+      CheekPuffPout: "鼓腮嘟嘴生气", DarkYandereEyes: "冷感黑化失神", WavePose: "挥手打招呼",
     },
-    clipLabels: ["待机 Idle", "点头 Nod", "摇头 Shake", "说话 Talk", "眨眼 Blink", "招手 Wave", "歪头 Tilt", "害羞 Shy"],
+    clipLabels: ["待机 Idle", "眨眼 Blink", "招手 Wave", "歪头 Tilt", "害羞 Shy", "红眼凝视对标", "旗舰展示 Tier 2"],
   },
   {
     id: "libai",
@@ -424,6 +431,8 @@ function resetSlidersUI() {
   document.getElementById("v-ay").textContent = "0°";
   document.getElementById("sl-puff").value = "0";
   document.getElementById("v-puff").textContent = "0.00";
+  document.getElementById("sl-ear").value = "0";
+  document.getElementById("v-ear").textContent = "0.00";
 }
 
 function stopCamUI() {
@@ -636,6 +645,11 @@ document.getElementById("sl-puff").oninput = (e) => {
   const v = Number(e.target.value);
   document.getElementById("v-puff").textContent = v.toFixed(2);
   if (player) player.setParameter("ParamCheekPuff", v);
+};
+document.getElementById("sl-ear").oninput = (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("v-ear").textContent = v.toFixed(2);
+  if (player) player.setParameter("ParamEarDroop", v);
 };
 
 // Pointer gaze & wind drag
