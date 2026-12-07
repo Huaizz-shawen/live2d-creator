@@ -12,16 +12,22 @@ description: >-
   WebGL / MP4 / ProRes 4444 alpha MOV export).
 ---
 
-# Live2D Creator Pipeline (2D Illustration → Commercial & v3.0 Ultimate Live2D)
+# Live2D Creator Pipeline (2D Illustration → v3.1 Commercial & v3.0 Ultimate Live2D)
 
 This skill encodes two proven, end-to-end production tiers for turning any 2D anime character
-illustration into a ready-to-stream VTube Studio (Standard + VBridger ARKit) & Live2D animation
-package:
+illustration into a ready-to-stream VTube Studio (Standard + VBridger ARKit), interactive browser
+webcam stage, & Live2D animation package:
 
-- **Tier 1 — Fast Commercial Baseline (`v1.4`, one-command)**: Symmetrical half-body front portrait →
-  remote RTX 5090 `See-through` 21-layer decomposition → single-arm 3-segment articulated wave with
-  outlined elbows + half-angle fold patch + peak-velocity palm swap + petite "丁香小舌" tongue-out +
-  BanG-Dream-benchmarked motions & full multi-format exports via [`run_pipeline.py`](./scripts/run_pipeline.py).
+- **Tier 1 — Production Commercial Baseline (`v3.1`, one-command)**: Symmetrical half-body front
+  portrait (transparent RGBA direct-gen via `image-generator` / local `codex exec -m gpt-6-sol` or
+  `BiRefNet_HR-matting`) → remote GPU dual-scale `See-through` (`Full + 2× Face Pass`) →
+  universal layout hygiene (Marigold facial Z-order fix, zero-visibility hallucinated layer pruning,
+  2-layer back-collar split + dark-rim cleanup, high-low back-skirt split behind legs, exterior
+  mouth skin-halo stripping for tint-safe `gloom`/`shy`/`angry`, 1:1 perpendicular wrist-width
+  locked open waving palm) → **12-gate automated layer QA + 10/10 mutation self-test** →
+  **live-measured 1:1 bilateral pure-rotation shoulder-locked dual arms** + `WinkSmile` +
+  BanG-Dream-benchmarked motions & full multi-format exports via [`run_pipeline.py`](./scripts/run_pipeline.py) →
+  **MediaPipe browser webcam stage + zero-dependency Node CDP 4-law physics & 6-pose QA**.
 - **Tier 2 — 40k-RMB Showcase Ultimate (`v3.0 Ultimate`, 157 params / 56 physics)**: Retains 100% of
   Tier 1 and upgrades to flagship commercial fidelity:
   1. **Silky Multi-Strand Hair (13 strands)** + **Alternate Silky Twin-Tails** (`parallel=0.03–0.15`, staggered delays & lift).
@@ -55,13 +61,12 @@ projects/<character_slug>/
 
 ---
 
-## Tier 1: Fast Commercial Baseline (`v1.4` One-Command Pipeline)
+## Tier 1: Production Commercial Baseline (`v3.1` One-Command Pipeline)
 
 ### Stage 1: Front Portrait & Open-Mouth RGBA Preparation
-1. Generate a symmetrical, front-facing half-body portrait on pure white (`#FFFFFF`) — or native transparent RGBA when supported — using `image-generator` and the prompt template + **5 Anti-Decomp-Failure Composition Rules** in [prompts.md](./references/prompts.md) (avoid occluded handheld props, hair draping over arms, large sheer lace, skin-hugging pendants, and tight asymmetrical bracers when planning swappable prop hands).
+1. Generate a symmetrical, front-facing half-body portrait with a **genuine transparent RGBA background** (preferred via local `codex exec -m gpt-6-sol` built-in `image_gen` — ideal for white outfits/gloves/ears and unaffected by Gemini 503 capacity spikes!) or pure solid white (`#FFFFFF`) using `image-generator`, strictly following the **5 Anti-Decomp-Failure Composition Rules** in [prompts.md](./references/prompts.md) (avoid occluded handheld props, hair draping over arms, large sheer lace, skin-hugging pendants, and tight asymmetrical bracers when planning swappable prop hands).
 2. **STOP & get user approval** on the front portrait before continuing.
-3. Generate a pixel-aligned **open-mouth** variant (see [prompts.md](./references/prompts.md)) so
-   `See-through` produces a complete open mouth layer for 3-layer splitting + tongue-out.
+3. Generate a **pixel-aligned open-mouth** variant (see [prompts.md](./references/prompts.md)) — and composite ONLY the mouth mask onto the approved portrait so non-mouth pixels and alpha remain 100% identical! `step3_build_layout.py` automatically strips any baked-in facial skin halo around the mouth (`strip_mouth_skin_halo`) so `gloom`/`shy`/`angry` face tints never show a pale lip donut.
 4. Mat to clean transparent RGBA and visually inspect the checkerboard preview via `read_file`:
    - **Recommended for complex hair/ribbons/sheer sleeves (`BiRefNet_HR-matting`, 2048px GPU, ~2s)**:
      ```bash
@@ -95,7 +100,7 @@ python3 .agents/skills/live2d-creator/scripts/run_pipeline.py \
   --name <slug> \
   --project-dir projects/<slug>
 ```
-> **Optional flags**: `--head-psd`, `--back-hair-inpaint`, `--strict-verify`, `--skip-verify`, `--no-ribbon`, `--joints-override joints.json`, `--skip-exports`.
+> **Optional flags**: `--head-psd`, `--back-hair-inpaint`, `--strict-verify`, `--skip-verify`, `--with-tongue` (opt-in procedural tongue; default ships clean `WinkSmile`), `--no-ribbon`, `--joints-override joints.json`, `--skip-exports`.
 > **Validator Mutation Self-Test**: Verify the 12-gate suite itself catches 10/10 injected defects via `python3 .agents/skills/live2d-creator/scripts/step3_5_verify_layers.py --self-test`.
 
 ### Stage 4.5: Interactive Browser Face-Tracking Stage & Zero-Dep Node CDP QA
@@ -176,10 +181,12 @@ layout directory and coordinates, ensuring these **6 non-negotiable engineering 
 
 Before presenting ANY deliverable to the user, inspect ALL of the following via `read_file`:
 
-### Tier 1 (`v1.4`) Checks
-1. `03_layout/debug/elbow_bend_check.png` — crisp continuous outer sleeve outline at 120° bend on white bg.
-2. `04_model/qa_renders/qa_01_wave_and_poses.png` — rest pose (zero elbow seam), raised open-palm wave, wrist lag, Dingxiang tongue.
-3. `04_model/qa_renders/contact_preview_wave_big.png`, `contact_preview_tongue.png`, `contact_preview_blink.png` — hand stays 100% in frame, ghost-free 4-frame hand swap, clean asymmetric blink.
+### Tier 1 (`v3.1`) Mandatory Checks
+1. `03_layout/qa_verify/ref_vs_layout_1to1.png` & `qa_receipt.json` — **12/12 gates PASS** (IoU >= 0.90, RGB MAE <= 14, zero facial Z-order inversions, zero skirt-over-thigh overlap, zero dark collar rim over neck).
+2. `03_layout/debug/elbow_bend_check.png` — crisp continuous outer sleeve outline at 120° bend AND **1:1 flush wrist-width transition** between forearm cuff and waving palm (zero width step/overhang).
+3. `04_model/qa_renders/qa_01_wave_and_poses.png` — rest pose (zero elbow seam), raised open-palm wave, **±30° yaw / ±20° pitch bilateral 1:1 shoulder lock (zero shoulder gap on BOTH arms)**, and natural `WinkSmile`.
+4. `04_model/qa_renders/contact_preview_wave_big.png` & `contact_preview_blink.png` — hand stays 100% in frame, ghost-free 4-frame hand swap, clean asymmetric blink.
+5. `04_model/qa_renders/cdp_qa/cdp_6pose_sheet.png` & `cdp_qa_receipt.json` — live Chrome WebGL **>= 55 FPS**, **0 JS errors**, **4/4 physics laws PASS**, zero ghost silhouettes at ±30° turns, and zero mouth skin halo under `gloom` tint.
 
 ### Tier 2 (`v3.0 Ultimate`) Additional Mandatory Direct-from-MP4 Checks
 > **CRITICAL**: `view_render_poses` and exported `.mp4`/`.moc3` can tie-break equal `draw_order`
