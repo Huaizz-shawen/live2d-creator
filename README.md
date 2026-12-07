@@ -1,6 +1,17 @@
-# Live2D Creator Workflow (`v3.0 Ultimate`)
+# Live2D Creator Workflow (`v3.1 Ultimate`)
 
-End-to-end **2D Anime Illustration → Commercial Live2D VTuber Model** agentic workflow and reusable Antigravity Skill — capable of producing flagship showcase-grade models (**157 live parameters / 56 physics groups**, VTube Studio Standard + VBridger ARKit, CMO3/CAN3, WebGL, MP4 & ProRes 4444 transparent MOV).
+> 🎮 **Live Interactive WebGL Stage (Try in Browser with Webcam Face Tracking!)**:  
+> **[https://huaizz-shawen.github.io/live2d-creator/](https://huaizz-shawen.github.io/live2d-creator/)**  
+> Direct links: [dudu (v3.1 Tier 1)](https://huaizz-shawen.github.io/live2d-creator/?char=dudu) · [LiBai (v3.1 Tier 2)](https://huaizz-shawen.github.io/live2d-creator/?char=libai) · [Utakata Tsukino (v3.0 Ultimate)](https://huaizz-shawen.github.io/live2d-creator/?char=tsukino)
+
+End-to-end **2D Anime Illustration → Commercial Live2D VTuber Model** agentic workflow and reusable Antigravity Skill — capable of producing flagship showcase-grade models (**157 live parameters / 56 physics groups**, VTube Studio Standard + VBridger ARKit, CMO3/CAN3, interactive WebGL + MediaPipe webcam face tracking, MP4 & ProRes 4444 transparent MOV).
+
+### What's New in `v3.1`
+- **BiRefNet-HR Neural Matting + Native RGBA Pass-Through** (`step1_birefnet_remote.sh` / `step1_remove_bg.py --remote-birefnet`)
+- **Dual-Scale `See-through` Decomposition (Full Body + 2× Face-Anchored Head Pass + Frequency-Preserving Anime SR)** (`step2_seethrough_remote.sh`)
+- **Universal Layout Hygiene**: Automatic Marigold facial Z-order correction, 2-layer back-collar split + dark-rim cleanup, high-low back-skirt split behind legs, and zero-visibility hallucinated layer pruning (`step3_build_layout.py`)
+- **12-Gate Automated Layer Integrity Verifier + 10/10 Mutation Self-Test + SHA-256 QA Receipt** (`step3_5_verify_layers.py`)
+- **Zero-Install MediaPipe Browser Stage + Zero-Dependency Node CDP 4-Law Physics & 6-Pose QA** (`enhance_web_stage.py`, `step4_5_cdp_qa.mjs`)
 
 ---
 

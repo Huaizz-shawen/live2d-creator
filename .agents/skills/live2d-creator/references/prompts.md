@@ -1,27 +1,45 @@
-# Battle-Tested Image Generation Prompts (v1.4 – v3.0 Ultimate)
+# Battle-Tested Image Generation Prompts (v1.4 – v3.1 Ultimate)
 
-Use these templates when preparing the character portrait, alternate outfits, alternate hairstyles, and real-photo-guided handheld prop hands.
+Use these templates when preparing the character portrait, open-mouth base, AI-inpainted back hair, alternate outfits, alternate hairstyles, and real-photo-guided handheld prop hands.
+
+---
+
+## 0. Pre-Generation "Anti-Decomp-Failure" Composition Rules (Read Before Generating!)
+
+Before spending GPU / rigging time, **explicitly avoid these 5 high-risk compositions** in your front anchor portrait (learned from real multi-character failures & peer `live2d-forge` production benchmarks):
+
+1. **No handheld props occluded by clothing or torso**: Draw the base anchor portrait **empty-handed**; add handheld props (swords, mics, cups, gourds) later via dedicated 4-layer hand+prop overlays.
+2. **No hair draping across arms/sleeves**: Keep side hair cleanly behind shoulders or inside the shoulder silhouette so `See-through` never fuses hair pixels into `handwear-l`/`handwear-r`.
+3. **No large semi-transparent lace / sheer veils over skin or background**: Translucent overlays confuse both matting and semantic layer decomposition; use crisp opaque cel-shaded fabrics instead.
+4. **No tight skin-hugging pendants or complex crisscrossing ribbons forming tiny enclosed background holes**: Keep chokers/ribbons cleanly seated against clothes/hair without thin floating loops (or use `step1_remove_bg.py --remote-birefnet` if the character design mandates flowing ribbons!).
+5. **If planning Tier 2 swappable handheld prop hands**: Prefer **loose/flared sleeves or clean symmetrical cuffs** at the wrist rather than tight asymmetrical wrapped bracers/gauntlets (tight form-fitting bracers reveal seam angles when swapping wrist poses; for characters with tight bracers like LiBai, keep original intact arms and focus Tier 2 on flagship Facial FX + Physics!).
+
+> **Transparent-BG Tip**: When using an image generator that natively supports transparent RGBA output (e.g., GPT Image transparent mode), prefer direct transparent output to avoid matting entirely — `step1_remove_bg.py` automatically detects and preserves authentic RGBA inputs!
 
 ---
 
 ## 1. Front-Facing Symmetrical Half-Body Portrait (Anchor Image)
 
-> **Goal**: Clean symmetrical front-facing anime half-body standing illustration, arms resting naturally at sides (slightly clear of waist so arms decompose cleanly!), pure solid white background (`#FFFFFF`), closed clean anime lineart, zero perspective tilt.
+> **Goal**: Clean symmetrical front-facing anime half-body standing illustration, arms resting naturally at sides (slightly clear of waist so arms decompose cleanly!), pure solid white background (`#FFFFFF`) or native transparent background, closed clean anime lineart, zero perspective tilt.
 
 ```text
 Create a clean, high-resolution 2D Japanese anime Live2D character sheet illustration of <CHARACTER_NAME>, matching the character design, hair, eyes, and outfit in <REFERENCE_IMAGE_PATH>.
 
 STRICT LIVE2D COMPOSITION REQUIREMENTS:
 1. Front-facing symmetrical standing half-body / thigh-up portrait (head to mid-thigh, centered with generous top/left/right margins).
-2. Arms hanging naturally straight down along both sides with a small clean gap between arms and waist/skirt (do NOT cross arms, do NOT put hands on hips or chest).
+2. Arms hanging naturally straight down along both sides with a small clean gap between arms and waist/skirt (do NOT cross arms, do NOT hold props in hands, do NOT put hands on hips or chest).
 3. Head completely level and facing directly forward (0° yaw, 0° tilt), looking straight at camera.
 4. Expression: calm gentle closed-mouth smile (or soft open smile if generating the open-mouth base directly).
-5. Art style: crisp anime cel-shaded light-novel / Live2D illustration with clean closed lineart, flat even front lighting (no dramatic side cast shadows, no bloom/lens flare, no particles).
-6. Background: pure flat uniform solid white (#FFFFFF), zero gradients, zero shadows, zero text/watermarks.
-7. Aspect ratio: 3:4 portrait.
+5. Anti-decomposition-failure hygiene:
+   - Keep hair cleanly separated from both arms/sleeves (NO hair locks crossing in front of the arms).
+   - Avoid large semi-transparent lace/veils or tangled floating ribbons creating tiny enclosed white pockets.
+   - Avoid complex skin-hugging thin chains/pendants draped over the neck (keep collars/neckwear crisp and readable).
+6. Art style: crisp anime cel-shaded light-novel / Live2D illustration with clean closed lineart, flat even front lighting (no dramatic side cast shadows, no bloom/lens flare, no particles, NOT semi-realistic).
+7. Background: pure flat uniform solid white (#FFFFFF), zero gradients, zero shadows, zero text/watermarks.
+8. Aspect ratio: 3:4 portrait.
 ```
 
-> **Human-in-the-loop Gate**: ALWAYS show the generated front portrait to the user for visual approval before moving to open-mouth generation and GPU decomposition.
+> **Human-in-the-loop Gate (Pre-Rig Readiness Check)**: ALWAYS show the generated front portrait to the user and verify: (a) symmetrical 0° face, (b) clear arm-to-waist gaps, (c) zero hair-over-arm overlaps, (d) clean closed anime lineart, before moving to open-mouth generation and GPU decomposition.
 
 ---
 
@@ -88,4 +106,18 @@ CRITICAL RULES:
 - Pure solid flat #FFFFFF white background, NO shadows, NO logos, NO room background.
 - DO NOT draw any clothing or sleeve! Draw ONLY the bare slender anime girl's hand, wrist (extending slightly down-left), and the vertical cup/prop with crisp anime lineart cleanly separating fingers/thumb from the cup wall.
 - Keep generous white margin all around (especially above any straw or dome lid!).
+```
+
+---
+
+## 6. AI Back-Hair Occlusion Inpainting (Zero "Slime" Blur Behind Neck/Body)
+
+> **Why**: When a character with long hair turns their head (`ParamAngleX/Z`), the center back-hair occluded by the neck and torso becomes visible. Simple CV/Telea fill turns the occluded area into flat "slime" without hair strands. Use this prompt whenever `See-through`'s extracted `back hair` has a smeared/empty middle gap, then pass the matted RGBA to `step3_build_layout.py --back-hair-inpaint <back_hair_inpaint_rgba.png>`.
+
+```text
+Using <RAW_BACK_HAIR_LAYER_ON_WHITE_BG_PATH> and <CHARACTER_REFERENCE_PATH> as reference, paint ONLY the complete uninterrupted back-hair layer of the character as a standalone anime asset on pure solid flat white (#FFFFFF):
+1. Keep the outer silhouette, left/right strand tips, hair color gradient, highlights, and canvas framing 100% pixel-aligned with <RAW_BACK_HAIR_LAYER_ON_WHITE_BG_PATH>.
+2. Fill in the occluded middle area behind the head, neck, and shoulders with continuous, crisp anime cel-shaded vertical hair strands, subtle inner shadow depth (darker behind the neck), and clean tapered hair tips — NO flat blurred smudges, NO body/neck/clothes/face drawn!
+3. Match the exact anime lineart weight and palette of <CHARACTER_REFERENCE_PATH>.
+4. Pure flat uniform solid white (#FFFFFF) background, zero shadows, zero text.
 ```

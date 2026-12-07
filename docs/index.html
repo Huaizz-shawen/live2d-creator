@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live2D Creator · 实时交互试玩舞台 (v3.1)</title>
+<link rel="icon" href="stage/models/dudu.png">
+<style>
+  :root {
+    --bg: #f3f1eb;
+    --panel: #faf9f5;
+    --card: #ffffff;
+    --ink: #191a1f;
+    --ink-2: #525560;
+    --ink-3: #838794;
+    --rule: #dfdcd2;
+    --accent: #3154d1;
+    --accent-soft: #e9eefc;
+    --green: #1d7a46;
+    --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 13.5px/1.5 var(--sans); overflow: hidden;
+  }
+  .app { display: flex; flex-direction: column; height: 100%; }
+
+  /* Top Header */
+  header {
+    display: flex; align-items: center; gap: 14px; padding: 8px 18px;
+    background: var(--panel); border-bottom: 1px solid var(--rule);
+    z-index: 20; flex-shrink: 0; overflow-x: auto; scrollbar-width: none;
+  }
+  header::-webkit-scrollbar { display: none; }
+  .brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; text-decoration: none; color: inherit; }
+  .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .brand-title { font: 700 13px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+  .brand-ver { font: 600 10.5px/1 var(--mono); color: var(--accent); background: var(--accent-soft); padding: 3px 6px; border-radius: 4px; }
+
+  .char-switcher { display: flex; gap: 8px; margin-left: 8px; flex-shrink: 0; }
+  .char-tab {
+    display: flex; align-items: center; gap: 8px; padding: 4px 11px 4px 5px;
+    border: 1px solid var(--rule); border-radius: 999px; background: var(--card);
+    cursor: pointer; transition: all .18s; font: 600 12.5px/1.2 var(--sans); color: var(--ink-2);
+  }
+  .char-tab img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; border: 1px solid var(--rule); background: #fff; }
+  .char-tab small { display: block; font: 500 10px/1.1 var(--mono); color: var(--ink-3); }
+  .char-tab:hover { border-color: #aeb8d8; color: var(--ink); }
+  .char-tab.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .char-tab.on img { border-color: var(--accent); }
+
+  .top-right { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .gh-link {
+    font: 600 12px/1 var(--mono); text-decoration: none; color: var(--ink-2);
+    border: 1px solid var(--rule); padding: 7px 11px; border-radius: 6px; background: var(--card);
+  }
+  .gh-link:hover { border-color: var(--ink); color: var(--ink); }
+
+  /* Workspace Split */
+  .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 340px; }
+
+  /* Stage Column */
+  .stage-wrap {
+    position: relative; min-width: 0; min-height: 0; width: 100%; height: 100%;
+    background: radial-gradient(circle at 50% 42%, #ffffff 0%, #edeae2 100%);
+    transition: background .25s;
+  }
+  .stage-wrap.dark { background: radial-gradient(circle at 50% 38%, #222633 0%, #101218 100%); }
+  .stage-wrap.pastel { background: linear-gradient(155deg, #e8f0ff 0%, #f6ebff 52%, #fff3ea 100%); }
+  .stage-wrap.chroma { background: #00ff00; }
+
+  #stage, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #stage { touch-action: none; cursor: grab; }
+  #stage:active { cursor: grabbing; }
+  #overlay { pointer-events: none; }
+
+  #cam-pip {
+    position: absolute; right: 16px; top: 16px; width: 168px; border-radius: 10px;
+    transform: scaleX(-1); border: 2px solid rgba(255,255,255,.9);
+    box-shadow: 0 8px 24px rgba(0,0,0,.24); z-index: 8; background: #000;
+  }
+
+  .hud {
+    position: absolute; left: 16px; top: 14px; z-index: 6; display: flex; gap: 7px; flex-wrap: wrap;
+    pointer-events: none; font: 600 11px/1 var(--mono);
+  }
+  .pill {
+    background: rgba(20, 22, 28, .76); color: #f6f6f8; padding: 6px 10px; border-radius: 6px;
+    backdrop-filter: blur(8px);
+  }
+  .pill.live { background: rgba(29, 122, 70, .9); }
+
+  .stage-bottom {
+    position: absolute; left: 16px; right: 16px; bottom: 14px; z-index: 6;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; pointer-events: none;
+  }
+  .hint {
+    background: rgba(255,255,255,.78); color: #343742; padding: 6px 11px; border-radius: 6px;
+    font-size: 11.5px; backdrop-filter: blur(8px); border: 1px solid rgba(0,0,0,.06);
+  }
+  .stage-wrap.dark .hint { background: rgba(20,22,28,.72); color: #d9dce4; border-color: rgba(255,255,255,.1); }
+
+  .loading-mask {
+    position: absolute; inset: 0; z-index: 12; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px;
+    background: rgba(243, 241, 235, .82); backdrop-filter: blur(6px);
+    font: 600 13.5px/1.4 var(--sans); color: var(--ink);
+  }
+  .stage-wrap.dark .loading-mask { background: rgba(16, 18, 24, .82); color: #f2f4f8; }
+  .loading-mask[hidden] { display: none; }
+  .spinner {
+    width: 28px; height: 28px; border-radius: 50%;
+    border: 3px solid rgba(49, 84, 209, .2); border-top-color: var(--accent);
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Right Inspector Panel */
+  aside {
+    background: var(--panel); border-left: 1px solid var(--rule);
+    display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 14px 16px 20px;
+    gap: 14px;
+  }
+  .char-card {
+    background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 12px;
+  }
+  .char-card h2 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .char-card .badge { font: 600 10.5px/1 var(--mono); color: var(--accent); background: var(--accent-soft); padding: 3px 7px; border-radius: 4px; }
+  .char-card p { margin: 6px 0 0; font-size: 12px; color: var(--ink-2); }
+
+  .action-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  button {
+    font: 600 12.5px/1.2 var(--sans); padding: 8px 12px; border-radius: 7px;
+    border: 1px solid var(--rule); background: var(--card); color: var(--ink);
+    cursor: pointer; transition: all .15s;
+  }
+  button:hover { border-color: #9ba5c4; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { filter: brightness(1.06); }
+  button.active { background: var(--green); border-color: var(--green); color: #fff; }
+
+  .sec-title {
+    font: 700 11px/1 var(--mono); letter-spacing: .09em; text-transform: uppercase;
+    color: var(--ink-3); margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center;
+  }
+  .sec-title button.mini { font: 600 11px/1 var(--sans); padding: 3px 7px; border-radius: 4px; }
+
+  .chip-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font: 500 12px/1.2 var(--sans); padding: 5px 9px; border-radius: 6px;
+    border: 1px solid var(--rule); background: var(--card); color: var(--ink-2); cursor: pointer;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--ink); }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  .sliders { display: flex; flex-direction: column; gap: 8px; background: var(--card); border: 1px solid var(--rule); border-radius: 9px; padding: 10px 12px; }
+  .slider-row { display: grid; grid-template-columns: 64px 1fr 34px; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-2); }
+  .slider-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .slider-row span.val { font: 600 11px var(--mono); text-align: right; color: var(--ink-3); }
+
+  .tool-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  select {
+    font: 500 12px var(--sans); padding: 7px 9px; border-radius: 7px;
+    border: 1px solid var(--rule); background: var(--card); color: var(--ink);
+  }
+  #status { font-size: 12px; color: var(--accent); font-weight: 600; min-height: 16px; }
+  #error { font-size: 12px; color: #c01828; font-weight: 600; }
+
+  @media (max-width: 900px) {
+    html, body { overflow: auto; }
+    .app { height: auto; min-height: 100%; }
+    .workspace { grid-template-columns: 1fr; grid-template-rows: 64vh auto; }
+    aside { border-left: 0; border-top: 1px solid var(--rule); overflow: visible; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <a class="brand" href="https://github.com/Huaizz-shawen/live2d-creator" target="_blank" rel="noreferrer">
+      <span class="brand-dot"></span>
+      <span class="brand-title">Live2D Creator</span>
+      <span class="brand-ver">v3.1 Stage</span>
+    </a>
+    <div class="char-switcher" id="char-switcher"></div>
+    <div class="top-right">
+      <button id="copy-link-btn" title="复制当前角色直达链接">复制链接</button>
+      <a class="gh-link" href="https://github.com/Huaizz-shawen/live2d-creator" target="_blank" rel="noreferrer">GitHub ↗</a>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <div class="stage-wrap" id="stage-wrap">
+      <canvas id="stage"></canvas>
+      <canvas id="overlay"></canvas>
+      <video id="cam-pip" playsinline muted hidden></video>
+      <div class="hud">
+        <span class="pill" id="fps-badge">-- FPS</span>
+        <span class="pill" id="spec-badge">Loading...</span>
+        <span class="pill live" id="cam-badge" hidden>CAM LIVE</span>
+        <span class="pill" id="hit-badge" hidden></span>
+      </div>
+      <div class="stage-bottom">
+        <div class="hint">移动鼠标：眼神跟随 · 按住左右拖拽：甩动发丝/衣摆物理 · 点击右侧「开启摄像头面捕」免安装试玩</div>
+      </div>
+      <div class="loading-mask" id="loading-mask">
+        <div class="spinner"></div>
+        <div id="loading-text">正在加载 Live2D 模型...</div>
+      </div>
+    </div>
+
+    <aside>
+      <div class="char-card">
+        <h2 id="char-name">dudu <span class="badge" id="char-tier">v3.1 Tier 1</span></h2>
+        <p id="char-desc"></p>
+      </div>
+
+      <div class="action-row">
+        <button id="cam-btn" class="primary">开启摄像头面捕 (MediaPipe)</button>
+        <button id="reset-btn">复位</button>
+      </div>
+      <div id="status"></div>
+      <div id="error"></div>
+
+      <div>
+        <div class="sec-title">
+          <span>表情 & 特效</span>
+          <button class="mini" id="clear-exp-btn">清空表情</button>
+        </div>
+        <div class="chip-grid" id="exp-chips"></div>
+      </div>
+
+      <div>
+        <div class="sec-title">
+          <span>预设动作</span>
+          <button class="mini" id="stop-clip-btn">停止动作</button>
+        </div>
+        <div class="chip-grid" id="clip-chips"></div>
+      </div>
+
+      <div>
+        <div class="sec-title"><span>实时参数试玩</span></div>
+        <div class="sliders">
+          <label class="slider-row">
+            <span>张嘴</span>
+            <input id="sl-mouth" type="range" min="0" max="1" step="0.01" value="0">
+            <span class="val" id="v-mouth">0.00</span>
+          </label>
+          <label class="slider-row">
+            <span>左右转头</span>
+            <input id="sl-ax" type="range" min="-30" max="30" step="1" value="0">
+            <span class="val" id="v-ax">0°</span>
+          </label>
+          <label class="slider-row">
+            <span>上下抬头</span>
+            <input id="sl-ay" type="range" min="-25" max="25" step="1" value="0">
+            <span class="val" id="v-ay">0°</span>
+          </label>
+          <label class="slider-row">
+            <span>鼓腮</span>
+            <input id="sl-puff" type="range" min="0" max="1" step="0.01" value="0">
+            <span class="val" id="v-puff">0.00</span>
+          </label>
+        </div>
+      </div>
+
+      <div>
+        <div class="sec-title"><span>舞台与调试</span></div>
+        <div class="tool-grid">
+          <button id="skel-btn">骨骼线: 关</button>
+          <select id="bg-mode">
+            <option value="light">浅色摄影棚</option>
+            <option value="pastel">偶像渐变</option>
+            <option value="dark">暗夜舞台</option>
+            <option value="chroma">OBS 绿幕 #0F0</option>
+          </select>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script type="module">
+import { P2LPlayer } from "./stage/p2l.js";
+import { WebcamFaceTracker } from "./stage/face_track.js";
+
+const CHARACTERS = [
+  {
+    id: "dudu",
+    name: "dudu · 偶像猫娘",
+    short: "dudu",
+    sub: "v3.1 Tier 1",
+    tier: "v3.1 Tier 1",
+    spec: "83 参数 · 17 物理 · 2×脸部精拆",
+    desc: "由单张舞台图经 v3.1 全自动流水线生成：透明底锚点、双尺度 2× 脸部精拆、高腰燕尾裙后摆分离、三段招手与丁香小舌，12/12 门禁全绿。",
+    bundle: "stage/models/dudu.p2lrt",
+    icon: "stage/models/dudu.png",
+    expLabels: {
+      smile: "微笑", sad: "悲伤", angry: "生气", surprised: "惊讶",
+      shy: "害羞", sleepy: "困倦", gloom: "阴沉",
+      TongueOut: "丁香小舌", WavePose: "挥手打招呼",
+    },
+    clipLabels: ["待机 Idle", "点头 Nod", "摇头 Shake", "说话 Talk", "眨眼 Blink", "吐舌 Tongue", "招手 Wave", "歪头 Tilt", "害羞 Shy"],
+  },
+  {
+    id: "libai",
+    name: "李白 LiBai · 国风剑仙",
+    short: "李白",
+    sub: "v3.1 Tier 2",
+    tier: "v3.1 Tier 2",
+    spec: "93 参数 · 21 物理 · 16 组特效",
+    desc: "男性国风角色泛化代表：2 层交领自动拆层、多节颈椎 + 9 轴下巴投影、1:1 肩锁双臂，内置剑意金瞳、微醺醉红、青竹飘叶等 9 组专属面部特效。",
+    bundle: "stage/models/libai.p2lrt",
+    icon: "stage/models/libai.png",
+    expLabels: {
+      smile: "微笑", sad: "悲伤", angry: "生气", surprised: "惊讶",
+      shy: "害羞", sleepy: "困倦", gloom: "阴沉",
+      SwordEyesGold: "剑意金瞳", StarryEyes: "星芒微醺眼", ColdGaze: "剑意寒眸",
+      DrunkDizzy: "微醺眩晕", DrunkFlush: "微醺醉红", BambooBreeze: "青竹飘叶",
+      SwordQiAura: "金色剑气星芒", AngerPout: "微怒鼓腮", TongueWink: "调皮吐舌",
+    },
+    clipLabels: ["待机 Idle", "点头 Nod", "摇头 Shake", "说话 Talk", "剑仙演示 Showcase", "九轴颈部 Neck"],
+  },
+  {
+    id: "tsukino",
+    name: "月乃 Tsukino · 旗舰版",
+    short: "月乃",
+    sub: "v3.0 Ultimate",
+    tier: "v3.0 Ultimate",
+    spec: "157 参数 · 56 物理 · 21 组换装特效",
+    desc: "商业级旗舰演示：13 束柔顺多发束 + 丝滑双马尾切换、双服装切换、真实手照引导 4 层手持麦克风 & 珍珠奶茶遮挡、5 种果冻眼特效与 9 轴颈椎。",
+    bundle: "stage/models/utakata_tsukino.p2lrt",
+    icon: "stage/models/utakata_tsukino.png",
+    expLabels: {
+      smile: "微笑", sad: "悲伤", angry: "生气", surprised: "惊讶",
+      shy: "害羞", sleepy: "困倦", gloom: "阴沉",
+      OutfitCardigan: "换装·针织开衫", HairTwinTails: "换发型·双马尾",
+      CatEarsOn: "配饰·动感猫耳", GlassesOn: "配饰·细框眼镜",
+      PeaceSignPose: "手势·比耶卖萌", IdolMicSing: "道具·举麦歌回", BobaMilkTea: "道具·珍珠奶茶",
+      HeartEyes: "爱心眼", StarEyes: "星星眼", DarkYandere: "黑化眼", ShockedShrink: "震惊缩瞳",
+      CheekPuffPout: "真实鼓腮", TongueOut: "丁香小舌", DualWavePose: "双手挥手",
+    },
+    clipLabels: ["待机 Idle", "点头 Nod", "摇头 Shake", "说话 Talk", "旗舰连招 Showcase", "九轴颈部 Neck", "招手 Wave"],
+  },
+];
+
+const canvas = document.getElementById("stage");
+const overlay = document.getElementById("overlay");
+const octx = overlay.getContext("2d");
+const stageWrap = document.getElementById("stage-wrap");
+const loadingMask = document.getElementById("loading-mask");
+const loadingText = document.getElementById("loading-text");
+const fpsBadge = document.getElementById("fps-badge");
+const specBadge = document.getElementById("spec-badge");
+const camBadge = document.getElementById("cam-badge");
+const hitBadge = document.getElementById("hit-badge");
+const statusEl = document.getElementById("status");
+const errEl = document.getElementById("error");
+
+const expChipsEl = document.getElementById("exp-chips");
+const clipChipsEl = document.getElementById("clip-chips");
+const switcherEl = document.getElementById("char-switcher");
+const camBtn = document.getElementById("cam-btn");
+const skelBtn = document.getElementById("skel-btn");
+
+let currentChar = null;
+let player = null;
+let tracker = null;
+let showSkeleton = false;
+let activeExp = null;
+let activeClip = null;
+let dragging = false;
+let lastDragX = 0, lastDragY = 0;
+let windX = 0, windY = 0;
+
+window.__p2l = { ready: false, error: "", player: null, loadCharacter: null };
+
+function drawSkeletonOverlay() {
+  const ratio = window.devicePixelRatio || 1;
+  const w = Math.round(overlay.clientWidth * ratio);
+  const h = Math.round(overlay.clientHeight * ratio);
+  if (overlay.width !== w || overlay.height !== h) {
+    overlay.width = w;
+    overlay.height = h;
+  }
+  octx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  octx.clearRect(0, 0, overlay.clientWidth, overlay.clientHeight);
+  if (!showSkeleton || !player) return;
+
+  const { scale, left, top } = player.layout();
+  const toScreen = (x, y) => [x * scale + left, y * scale + top];
+
+  octx.strokeStyle = "rgba(38, 198, 178, 0.72)";
+  octx.lineWidth = 1.5;
+  for (const [ax, ay, bx, by, ra] of player.colliders()) {
+    const [sx0, sy0] = toScreen(ax, ay);
+    const [sx1, sy1] = toScreen(bx, by);
+    octx.beginPath(); octx.moveTo(sx0, sy0); octx.lineTo(sx1, sy1); octx.stroke();
+    octx.beginPath(); octx.arc(sx0, sy0, Math.max(2, ra * scale), 0, Math.PI * 2); octx.stroke();
+  }
+
+  for (const { m } of player.boneFrames()) {
+    const [a, b, , , tx, ty] = m;
+    const [sx, sy] = toScreen(tx, ty);
+    const [ex, ey] = toScreen(tx + a * 24, ty + b * 24);
+    octx.strokeStyle = "rgba(220, 56, 72, 0.85)";
+    octx.lineWidth = 1.6;
+    octx.beginPath(); octx.moveTo(sx, sy); octx.lineTo(ex, ey); octx.stroke();
+    octx.fillStyle = "#ffffff";
+    octx.strokeStyle = "#d42b3c";
+    octx.lineWidth = 1.2;
+    octx.beginPath(); octx.arc(sx, sy, 2.8, 0, Math.PI * 2); octx.fill(); octx.stroke();
+  }
+}
+
+function resetSlidersUI() {
+  document.getElementById("sl-mouth").value = "0";
+  document.getElementById("v-mouth").textContent = "0.00";
+  document.getElementById("sl-ax").value = "0";
+  document.getElementById("v-ax").textContent = "0°";
+  document.getElementById("sl-ay").value = "0";
+  document.getElementById("v-ay").textContent = "0°";
+  document.getElementById("sl-puff").value = "0";
+  document.getElementById("v-puff").textContent = "0.00";
+}
+
+function stopCamUI() {
+  if (tracker && tracker.running) tracker.stop();
+  camBtn.textContent = "开启摄像头面捕 (MediaPipe)";
+  camBtn.classList.remove("active");
+  camBtn.classList.add("primary");
+  camBadge.hidden = true;
+}
+
+function renderSwitcher(activeId) {
+  switcherEl.innerHTML = "";
+  for (const c of CHARACTERS) {
+    const btn = document.createElement("button");
+    btn.className = "char-tab" + (c.id === activeId ? " on" : "");
+    btn.innerHTML = `<img src="${c.icon}" alt="${c.short}"><span>${c.short}<small>${c.sub}</small></span>`;
+    btn.onclick = () => loadCharacter(c.id);
+    switcherEl.appendChild(btn);
+  }
+}
+
+async function loadCharacter(charId) {
+  const spec = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
+  currentChar = spec;
+  renderSwitcher(spec.id);
+
+  // Sync URL query cleanly
+  const u = new URL(location.href);
+  u.searchParams.set("char", spec.id);
+  history.replaceState(null, "", u);
+
+  document.getElementById("char-name").innerHTML = `${spec.name} <span class="badge">${spec.tier}</span>`;
+  document.getElementById("char-desc").textContent = spec.desc;
+  specBadge.textContent = spec.spec;
+  errEl.textContent = "";
+  statusEl.textContent = "";
+  loadingText.textContent = `正在加载 ${spec.name} ...`;
+  loadingMask.hidden = false;
+
+  const wasTracking = Boolean(tracker && tracker.running);
+  if (wasTracking) stopCamUI();
+
+  if (player) {
+    try { player.dispose(); } catch {}
+    player = null;
+  }
+  activeExp = null;
+  activeClip = null;
+  windX = 0; windY = 0;
+  resetSlidersUI();
+
+  try {
+    player = await P2LPlayer.create(canvas, "stage/p2l_runtime.wasm", spec.bundle);
+    window.__p2l.player = player;
+    window.__p2l.ready = true;
+    window.__p2l.error = "";
+    window.__p2l.character = spec.id;
+
+    // Build Expression Chips
+    expChipsEl.innerHTML = "";
+    for (const id of player.expressions) {
+      const b = document.createElement("button");
+      b.className = "chip";
+      b.textContent = spec.expLabels[id] || id;
+      b.dataset.id = id;
+      b.onclick = () => {
+        if (activeExp === id) {
+          activeExp = null;
+          player.expression(null);
+          b.classList.remove("on");
+        } else {
+          activeExp = id;
+          player.expression(id);
+          for (const el of expChipsEl.children) el.classList.toggle("on", el.dataset.id === id);
+        }
+      };
+      expChipsEl.appendChild(b);
+    }
+
+    // Build Motion Clip Chips
+    clipChipsEl.innerHTML = "";
+    player.clips.forEach((id, idx) => {
+      const b = document.createElement("button");
+      b.className = "chip";
+      b.textContent = spec.clipLabels[idx] || id;
+      b.dataset.id = id;
+      b.onclick = () => {
+        if (activeClip === id) {
+          activeClip = null;
+          player.play(null);
+          b.classList.remove("on");
+        } else {
+          activeClip = id;
+          player.play(id);
+          for (const el of clipChipsEl.children) el.classList.toggle("on", el.dataset.id === id);
+        }
+      };
+      clipChipsEl.appendChild(b);
+    });
+
+    tracker = new WebcamFaceTracker(player, document.getElementById("cam-pip"), (msg) => {
+      statusEl.textContent = msg;
+    });
+
+    loadingMask.hidden = true;
+  } catch (e) {
+    const msg = String(e) + (location.protocol === "file:" ? "（请通过 HTTP/HTTPS 打开本页面）" : "");
+    errEl.textContent = msg;
+    window.__p2l.error = msg;
+    loadingText.textContent = "加载失败: " + msg;
+  }
+}
+
+window.__p2l.loadCharacter = loadCharacter;
+
+// Controls wiring
+document.getElementById("clear-exp-btn").onclick = () => {
+  if (!player) return;
+  activeExp = null;
+  player.expression(null);
+  for (const el of expChipsEl.children) el.classList.remove("on");
+};
+
+document.getElementById("stop-clip-btn").onclick = () => {
+  if (!player) return;
+  activeClip = null;
+  player.play(null);
+  for (const el of clipChipsEl.children) el.classList.remove("on");
+};
+
+document.getElementById("reset-btn").onclick = () => {
+  if (!player) return;
+  activeExp = null;
+  activeClip = null;
+  player.play(null);
+  player.expression(null);
+  player.wind(0, 0);
+  player.resetSimulation();
+  player.lookAt(0, 0);
+  for (const r of player.parameterRanges()) player.setParameter(r.id, r.default);
+  for (const el of expChipsEl.children) el.classList.remove("on");
+  for (const el of clipChipsEl.children) el.classList.remove("on");
+  resetSlidersUI();
+};
+
+camBtn.onclick = async () => {
+  if (!tracker) return;
+  try {
+    errEl.textContent = "";
+    if (tracker.running) {
+      stopCamUI();
+    } else {
+      await tracker.start();
+      camBtn.textContent = "停止摄像头面捕";
+      camBtn.classList.remove("primary");
+      camBtn.classList.add("active");
+      camBadge.hidden = false;
+    }
+  } catch (e) {
+    stopCamUI();
+    errEl.textContent = "摄像头启动失败: " + (e?.message || e);
+  }
+};
+
+skelBtn.onclick = () => {
+  showSkeleton = !showSkeleton;
+  skelBtn.textContent = showSkeleton ? "骨骼线: 开" : "骨骼线: 关";
+  skelBtn.classList.toggle("active", showSkeleton);
+  if (!showSkeleton) octx.clearRect(0, 0, overlay.clientWidth, overlay.clientHeight);
+};
+
+document.getElementById("bg-mode").onchange = (e) => {
+  stageWrap.classList.remove("dark", "pastel", "chroma");
+  if (e.target.value !== "light") stageWrap.classList.add(e.target.value);
+};
+
+document.getElementById("copy-link-btn").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    statusEl.textContent = "已复制当前角色直达链接！";
+    setTimeout(() => { if (statusEl.textContent.includes("复制")) statusEl.textContent = ""; }, 2000);
+  } catch {
+    statusEl.textContent = location.href;
+  }
+};
+
+// Sliders
+document.getElementById("sl-mouth").oninput = (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("v-mouth").textContent = v.toFixed(2);
+  if (player) player.lipSync(v);
+};
+document.getElementById("sl-ax").oninput = (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("v-ax").textContent = `${v}°`;
+  if (player) {
+    player.setParameter("ParamAngleX", v);
+    player.setParameter("ParamBodyAngleX", v * 0.33);
+  }
+};
+document.getElementById("sl-ay").oninput = (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("v-ay").textContent = `${v}°`;
+  if (player) {
+    player.setParameter("ParamAngleY", v);
+    player.setParameter("ParamBodyAngleY", v * 0.3);
+  }
+};
+document.getElementById("sl-puff").oninput = (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("v-puff").textContent = v.toFixed(2);
+  if (player) player.setParameter("ParamCheekPuff", v);
+};
+
+// Pointer gaze & wind drag
+canvas.onpointerdown = (e) => {
+  if (!player) return;
+  dragging = true;
+  lastDragX = e.clientX;
+  lastDragY = e.clientY;
+  canvas.setPointerCapture(e.pointerId);
+  const hit = player.hitTest(e.clientX, e.clientY);
+  if (hit) {
+    hitBadge.hidden = false;
+    hitBadge.textContent = "Hit: " + hit;
+    setTimeout(() => { hitBadge.hidden = true; }, 1400);
+  }
+};
+canvas.onpointermove = (e) => {
+  if (!player) return;
+  const r = canvas.getBoundingClientRect();
+  if (!tracker || !tracker.running) {
+    player.lookAt(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
+  }
+  if (dragging) {
+    const dx = e.clientX - lastDragX;
+    const dy = e.clientY - lastDragY;
+    lastDragX = e.clientX;
+    lastDragY = e.clientY;
+    windX = Math.max(-2400, Math.min(2400, windX + dx * 65));
+    windY = Math.max(-1600, Math.min(1600, windY + dy * 45));
+    player.wind(windX, windY);
+  }
+};
+const endDrag = () => { dragging = false; };
+canvas.onpointerup = endDrag;
+canvas.onpointercancel = endDrag;
+canvas.onpointerleave = () => {
+  dragging = false;
+  if (player && (!tracker || !tracker.running)) player.lookAt(0, 0);
+};
+
+// FPS HUD + wind decay + skeleton render loop
+let frames = 0, lastFpsT = performance.now();
+function hudLoop(now) {
+  frames++;
+  if (now - lastFpsT >= 500) {
+    fpsBadge.textContent = `${Math.round((frames * 1000) / (now - lastFpsT))} FPS`;
+    frames = 0;
+    lastFpsT = now;
+  }
+  if (player && !dragging && (Math.abs(windX) > 2 || Math.abs(windY) > 2)) {
+    windX *= 0.84;
+    windY *= 0.84;
+    if (Math.abs(windX) <= 2 && Math.abs(windY) <= 2) { windX = 0; windY = 0; }
+    player.wind(windX, windY);
+  }
+  if (showSkeleton) drawSkeletonOverlay();
+  requestAnimationFrame(hudLoop);
+}
+requestAnimationFrame(hudLoop);
+
+// Boot from ?char= query or default to dudu
+const initChar = new URLSearchParams(location.search).get("char") || "dudu";
+loadCharacter(initChar);
+</script>
+</body>
+</html>

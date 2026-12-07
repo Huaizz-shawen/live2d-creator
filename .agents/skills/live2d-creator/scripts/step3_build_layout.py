@@ -135,14 +135,16 @@ def auto_split_topwear_back_collar(
         collar_back[v_fill, :3] = skin_rgb
         collar_back[v_fill, 3] = 255
 
-    # Clear the gray back-collar opening cleanly from front topwear (keep front flaps & cords!)
+    # Clear the gray back-collar opening + its upper dark rim cleanly from front topwear (keep front flaps & colored cords!)
     front_top = top_full.copy()
-    # Slightly soften 1px boundary where back_collar meets front white collar
-    eroded = ndimage.binary_erosion(back_collar, iterations=1)
-    edge = back_collar & (~eroded)
+    # Include the upper dark inner collar outline (above lower collar V) so no stray dark arch floats across the neck!
+    upper_dark_rim = back_collar_dil & (~back_collar) & (yy <= ny0 + int(0.68 * (ny1 - ny0))) & (lum <= 195.0) & (chroma <= 38.0)
+    clear_mask = back_collar | upper_dark_rim
+    eroded = ndimage.binary_erosion(clear_mask, iterations=1)
+    edge = clear_mask & (~eroded)
     front_top[eroded, 3] = 0
     front_top[eroded, :3] = 0
-    front_top[edge, 3] = (front_top[edge, 3].astype(np.float32) * 0.25).astype(np.uint8)
+    front_top[edge, 3] = (front_top[edge, 3].astype(np.float32) * 0.15).astype(np.uint8)
     print(f"  [COLLAR] Auto-split gray back-collar ({int(back_collar.sum())} px) behind neck!")
     return front_top, collar_back
 
@@ -805,6 +807,287 @@ def map_tags(name: str) -> tuple[list[str], str]:
     return tags + side, grp
 
 
+# Universal anatomical Z-order priority for facial layers (overrides occasional Marigold depth inversions
+# where thin flat features like `eyebrow-l`, `irides-l`, or `eyelash-l` get sorted behind `face` or `eyewhite`).
+ANATOMICAL_FACE_PRIORITY: dict[str, int] = {
+    "face": 10,
+    "nose": 20,
+    "mouth": 30,
+    "eyewhite-r": 40,
+    "eyewhite-l": 41,
+    "eyewhite": 42,
+    "irides-r": 50,
+    "irides-l": 51,
+    "irides": 52,
+    "eyelash-r": 60,
+    "eyelash-l": 61,
+    "eyelash": 62,
+    "eyebrow-r": 70,
+    "eyebrow-l": 71,
+    "eyebrow": 72,
+    "eyewear": 75,
+    "ears-r": 80,
+    "ears-l": 81,
+    "ears": 82,
+    "earwear-r": 84,
+    "earwear-l": 85,
+    "earwear": 86,
+    "front hair": 90,
+}
+
+
+def enforce_anatomical_layer_order(raw_layers: list[tuple[str, np.ndarray, float]]) -> None:
+    """
+    Re-order ONLY facial anatomy layers in-place into guaranteed anatomically valid Z-order
+    (face < nose < mouth < eyewhite < irides < eyelash < eyebrow < ears < front hair)
+    while keeping all body/background layers in their original relative positions.
+    """
+    face_indices = [
+        i for i, (name, _, _) in enumerate(raw_layers)
+        if name.strip().lower() in ANATOMICAL_FACE_PRIORITY
+    ]
+    if len(face_indices) < 2:
+        return
+    face_items = [raw_layers[i] for i in face_indices]
+    sorted_items = sorted(
+        face_items,
+        key=lambda item: ANATOMICAL_FACE_PRIORITY[item[0].strip().lower()],
+    )
+    moved = sum(1 for a, b in zip(face_items, sorted_items) if a[0] != b[0])
+    if moved > 0:
+        for idx_pos, item in zip(face_indices, sorted_items):
+            raw_layers[idx_pos] = item
+        print(f"  [Z-ORDER] Fixed {moved} Marigold depth-inverted facial layers into anatomical order.")
+
+
+OPTIONAL_HALLUCINATION_PRONE_KEYS = {"headwear", "objects", "eyewear", "tail", "wings"}
+
+
+def prune_occluded_hallucinated_layers(
+    raw_layers: list[tuple[str, np.ndarray, float]],
+    by_name: dict[str, np.ndarray],
+) -> int:
+    """
+    Remove completely occluded optional layers (e.g. a featureless gray `headwear` blob
+    hallucinated by `See-through` behind `back hair` on characters with no hat) that have
+    >= 97% of their opaque pixels hidden behind layers above them at rest — preventing
+    phantom gray silhouettes from peeking out during +-30 deg Yaw/Pitch head turns.
+    """
+    if not raw_layers:
+        return 0
+    h, w = raw_layers[0][1].shape[:2]
+    above_mask = np.zeros((h, w), dtype=bool)
+    keep_flags = [True] * len(raw_layers)
+    removed = 0
+    # Walk top-to-bottom so `above_mask` is the exact union of all layers drawn in front
+    for idx_r in range(len(raw_layers) - 1, -1, -1):
+        lname, arr, _ = raw_layers[idx_r]
+        k = lname.strip().lower()
+        cur_m = arr[..., 3] > 30
+        area = int(cur_m.sum())
+        if k in OPTIONAL_HALLUCINATION_PRONE_KEYS and area > 0:
+            visible_px = int((cur_m & (~above_mask)).sum())
+            vis_frac = visible_px / float(area)
+            if vis_frac < 0.03:
+                keep_flags[idx_r] = False
+                removed += 1
+                print(
+                    f"  [PRUNE] Dropped completely occluded hallucinated `{lname}` "
+                    f"(visible={visible_px}/{area} px = {vis_frac * 100:.1f}%)"
+                )
+                continue
+        above_mask |= cur_m
+    if removed > 0:
+        raw_layers[:] = [item for item, keep in zip(raw_layers, keep_flags) if keep]
+        by_name.clear()
+        for lname, arr, _ in raw_layers:
+            by_name[lname.strip().lower()] = arr
+    return removed
+
+
+def split_bottomwear_behind_legs(
+    bottom_full: np.ndarray,
+    leg_full: np.ndarray,
+    ref_full: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """
+    For idol dresses / high-low skirts / kimono linings where `See-through` merges both the
+    front skirt hem AND long back skirt tails into `bottomwear`: detect pixels where `legwear`
+    actually occludes `bottomwear` in `reference.png`, and split those back-tail regions cleanly
+    into `bottomwear_back` placed strictly BEHIND `legwear`.
+    """
+    if ref_full is None:
+        return bottom_full, None
+    overlap = (bottom_full[..., 3] > 60) & (leg_full[..., 3] > 60) & (ref_full[..., 3] > 60)
+    if int(overlap.sum()) < 400:
+        return bottom_full, None
+
+    ref_rgb = ref_full[..., :3].astype(np.float32)
+    leg_rgb = leg_full[..., :3].astype(np.float32)
+    bot_rgb = bottom_full[..., :3].astype(np.float32)
+    d_leg = np.abs(ref_rgb - leg_rgb).mean(axis=2)
+    d_bot = np.abs(ref_rgb - bot_rgb).mean(axis=2)
+
+    # Pixels where reference matches legwear noticeably better than bottomwear => leg is in front!
+    leg_in_front = overlap & ((d_leg + 9.0) < d_bot)
+    leg_in_front = ndimage.binary_opening(leg_in_front, iterations=1)
+    if int(leg_in_front.sum()) < 500:
+        return bottom_full, None
+
+    # Fill interior pale-vs-pale spots inside the leg-in-front mask (a thigh cannot jump behind a flat back tail!)
+    leg_in_front = ndimage.binary_closing(leg_in_front, iterations=5) & overlap
+    leg_in_front = ndimage.binary_fill_holes(leg_in_front) & overlap
+    # Expand 2px into anti-aliased leg edge so zero faint seam remains over thighs
+    cut_mask = ndimage.binary_dilation(leg_in_front, iterations=2) & (bottom_full[..., 3] > 10)
+    bot_back = np.zeros_like(bottom_full)
+    # Keep full back-tail continuity in bot_back (dilate slightly under legs so legs never show gaps)
+    back_region = ndimage.binary_dilation(cut_mask, iterations=4) & (bottom_full[..., 3] > 10)
+    bot_back[back_region] = bottom_full[back_region]
+
+    bot_front = bottom_full.copy()
+    eroded = ndimage.binary_erosion(cut_mask, iterations=1)
+    edge = cut_mask & (~eroded)
+    bot_front[eroded, 3] = 0
+    bot_front[eroded, :3] = 0
+    bot_front[edge, 3] = (bot_front[edge, 3].astype(np.float32) * 0.2).astype(np.uint8)
+    print(f"  [SKIRT-BACK] Auto-split back skirt tail ({int(cut_mask.sum())} px) behind legwear!")
+    return bot_front, bot_back
+
+
+HEAD_PASS_UPGRADE_KEYS = {
+    "eyewhite-l", "eyewhite-r", "eyewhite",
+    "irides-l", "irides-r", "irides",
+    "eyelash-l", "eyelash-r", "eyelash",
+    "eyebrow-l", "eyebrow-r", "eyebrow",
+    "mouth", "nose",
+    "earwear-l", "earwear-r", "earwear",
+}
+
+
+def merge_head_pass_layers(
+    raw_layers: list[tuple[str, np.ndarray, float]],
+    by_name: dict[str, np.ndarray],
+    head_psd_path: Path,
+    head_meta_path: Path | None,
+    cw: int,
+    ch: int,
+) -> int:
+    """
+    Upgrade high-detail facial layers (eyelashes, irises, eyewhites, eyebrows, mouth,
+    nose, earrings) from a 2x face-anchored See-through Head Pass PSD.
+    """
+    if head_meta_path is None:
+        cand = head_psd_path.parent / "head_crop_meta.json"
+        if cand.exists():
+            head_meta_path = cand
+    if head_meta_path is None or not head_meta_path.exists():
+        print("  [HEAD-2X] Warning: head_crop_meta.json not found; skipping 2x head merge.")
+        return 0
+
+    meta = json.loads(head_meta_path.read_text(encoding="utf-8"))
+    bx0, by0, bx1, by1 = [int(v) for v in meta["box"]]
+    pw, ph = [int(v) for v in meta.get("psd_size", [cw, ch])]
+    if pw != cw or ph != ch:
+        sx, sy = cw / float(pw), ch / float(ph)
+        bx0, bx1 = int(round(bx0 * sx)), int(round(bx1 * sx))
+        by0, by1 = int(round(by0 * sy)), int(round(by1 * sy))
+    bw, bh = max(1, bx1 - bx0), max(1, by1 - by0)
+
+    head_psd = PSDImage.open(head_psd_path)
+    hw, hh = head_psd.width, head_psd.height
+    head_map: dict[str, np.ndarray] = {}
+    for layer in flatten_layers(head_psd):
+        if not layer.visible:
+            continue
+        key = layer.name.strip().lower()
+        if key not in HEAD_PASS_UPGRADE_KEYS:
+            continue
+        pil = layer.topil()
+        if pil is None:
+            continue
+        pil = pil.convert("RGBA")
+        hl, ht, _, _ = layer.bbox
+        hfull = np.zeros((hh, hw, 4), dtype=np.uint8)
+        harr = np.array(pil)
+        hx0, hy0 = max(0, hl), max(0, ht)
+        hx1, hy1 = min(hw, hl + pil.width), min(hh, ht + pil.height)
+        hfull[hy0:hy1, hx0:hx1] = harr[hy0 - ht : hy1 - ht, hx0 - hl : hx1 - hl]
+        # Feather outer 6px of head crop box so no hard rectangular border ever leaks in
+        edge_pad = min(6, hw // 32, hh // 32)
+        if edge_pad > 0:
+            ramp = np.linspace(0.0, 1.0, edge_pad, dtype=np.float32)
+            a_f = hfull[..., 3].astype(np.float32)
+            a_f[:edge_pad, :] *= ramp[:, None]
+            a_f[-edge_pad:, :] *= ramp[::-1, None]
+            a_f[:, :edge_pad] *= ramp[None, :]
+            a_f[:, -edge_pad:] *= ramp[None, ::-1]
+            hfull[..., 3] = np.round(a_f).astype(np.uint8)
+        resized = np.array(
+            Image.fromarray(hfull, mode="RGBA").resize((bw, bh), Image.Resampling.LANCZOS),
+            dtype=np.uint8,
+        )
+        placed = np.zeros((ch, cw, 4), dtype=np.uint8)
+        placed[by0:by1, bx0:bx1] = resized
+        placed = clean_alpha_dust(placed, min_area=6)
+        if (placed[..., 3] > 20).sum() >= 20:
+            head_map[key] = placed
+
+    upgraded = 0
+    for idx_r, (lname, orig_arr, op) in enumerate(raw_layers):
+        k = lname.strip().lower()
+        if k not in head_map:
+            continue
+        cand = head_map[k]
+        orig_px = int((orig_arr[..., 3] > 20).sum())
+        cand_px = int((cand[..., 3] > 20).sum())
+        # Guard against degenerate head-pass collapse (< 35% of full-body layer area)
+        if orig_px > 0 and cand_px < int(orig_px * 0.35):
+            continue
+        raw_layers[idx_r] = (lname, cand, op)
+        by_name[k] = cand
+        upgraded += 1
+
+    print(f"  [HEAD-2X] Upgraded {upgraded} facial detail layers from {head_psd_path.name} (box={bx0},{by0},{bx1},{by1})")
+    return upgraded
+
+
+def apply_back_hair_inpaint(
+    raw_layers: list[tuple[str, np.ndarray, float]],
+    by_name: dict[str, np.ndarray],
+    inpaint_path: Path,
+    cw: int,
+    ch: int,
+) -> bool:
+    """
+    Replace Telea/blurred `back hair` with a full-texture AI-inpainted back hair RGBA
+    aligned cleanly to the PSD canvas.
+    """
+    im = Image.open(inpaint_path).convert("RGBA")
+    if im.size != (cw, ch):
+        scale_r = min(cw / im.width, ch / im.height)
+        nw_r, nh_r = int(round(im.width * scale_r)), int(round(im.height * scale_r))
+        pad_im = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        pad_im.paste(im.resize((nw_r, nh_r), Image.Resampling.LANCZOS), ((cw - nw_r) // 2, (ch - nh_r) // 2))
+        arr = np.array(pad_im, dtype=np.uint8)
+    else:
+        arr = np.array(im, dtype=np.uint8)
+    arr = clean_alpha_dust(arr, min_area=12)
+    if (arr[..., 3] > 20).sum() < 500:
+        print(f"  [BACK-HAIR] Warning: {inpaint_path} has too few opaque pixels; ignoring.")
+        return False
+
+    for idx_r, (lname, _, op) in enumerate(raw_layers):
+        if lname.strip().lower() == "back hair":
+            raw_layers[idx_r] = (lname, arr, op)
+            by_name["back hair"] = arr
+            print(f"  [BACK-HAIR] Replaced `back hair` with AI-inpainted texture ({inpaint_path.name})")
+            return True
+    raw_layers.insert(0, ("back hair", arr, 1.0))
+    by_name["back hair"] = arr
+    print(f"  [BACK-HAIR] Inserted AI-inpainted `back hair` ({inpaint_path.name})")
+    return True
+
+
 def build_commercial_layout(
     psd_path: Path,
     out_dir: Path,
@@ -813,6 +1096,9 @@ def build_commercial_layout(
     extract_ribbon: bool = True,
     split_eye_highlights: bool = True,
     joints_override_path: Path | None = None,
+    head_psd_path: Path | None = None,
+    head_meta_path: Path | None = None,
+    back_hair_inpaint_path: Path | None = None,
 ) -> Path:
     out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -847,6 +1133,24 @@ def build_commercial_layout(
         raw_layers.append((layer.name, full, round(layer.opacity / 255.0, 3)))
         by_name[layer.name.strip().lower()] = full
 
+    # Enforce guaranteed anatomical facial Z-order (fixes Marigold depth inversions on eyes/brows!)
+    enforce_anatomical_layer_order(raw_layers)
+
+    # Prune completely occluded hallucinated optional layers (e.g. phantom gray headwear behind hair)
+    prune_occluded_hallucinated_layers(raw_layers, by_name)
+
+    # Optional 2x Face-Anchored Head Pass merge (upgrades eyes/eyelashes/brows/mouth/earrings)
+    if head_psd_path is None:
+        auto_head = psd_path.with_name(f"{psd_path.stem}_head.psd")
+        if auto_head.exists():
+            head_psd_path = auto_head
+    if head_psd_path is not None and head_psd_path.exists():
+        merge_head_pass_layers(raw_layers, by_name, head_psd_path, head_meta_path, cw, ch)
+
+    # Optional AI-inpainted back hair (replaces flat/smeared Telea back-hair occlusion fill)
+    if back_hair_inpaint_path is not None and back_hair_inpaint_path.exists():
+        apply_back_hair_inpaint(raw_layers, by_name, back_hair_inpaint_path, cw, ch)
+
     # Prepare aligned reference canvas early so we can auto-recover any See-through dropped accessories
     ref_pad_arr = None
     if ref_img_path is not None and ref_img_path.exists():
@@ -868,6 +1172,14 @@ def build_commercial_layout(
 
     if ref_pad_arr is not None:
         recover_dropped_accessories(raw_layers, by_name, ref_pad_arr, collar_back=collar_back_full)
+
+    # Auto-split long back skirt tails behind legwear when high-low idol skirts overlap thighs
+    bottomwear_back_full = None
+    if "bottomwear" in by_name and "legwear" in by_name and ref_pad_arr is not None:
+        bot_front, bottomwear_back_full = split_bottomwear_behind_legs(
+            by_name["bottomwear"], by_name["legwear"], ref_pad_arr
+        )
+        by_name["bottomwear"][:] = bot_front
 
     arm_meta: dict = {"right": {}, "left": {}, "imported_parts": {}, "role_layers": {}}
     base_layers_spec: list[tuple[str, str, list[str], str, np.ndarray, float]] = []
@@ -993,6 +1305,10 @@ def build_commercial_layout(
                     arm_meta["role_layers"]["front_hair_side_l"] = lid_fh
 
         elif key == "legwear":
+            if bottomwear_back_full is not None:
+                lid_bb = next_id("bottomwear back")
+                base_layers_spec.append((lid_bb, "bottomwear back", ["bottom"], "body", bottomwear_back_full, opacity))
+                arm_meta["role_layers"]["bottomwear_back"] = lid_bb
             for sub_name, sub_tags, sub_full in split_bilateral(full, "legwear", ["leg"]):
                 base_layers_spec.append((next_id(sub_name), sub_name, sub_tags, "body", sub_full, opacity))
 
@@ -1082,10 +1398,16 @@ if __name__ == "__main__":
     p.add_argument("--no-ribbon", action="store_true", help="Disable auto hanging scarf/tie extraction")
     p.add_argument("--no-eye-highlights", action="store_true", help="Disable eye highlight separation")
     p.add_argument("--joints-override", type=Path, default=None, help="Optional JSON overriding shoulder/elbow/wrist coords")
+    p.add_argument("--head-psd", type=Path, default=None, help="Optional 2x Face-Pass See-through PSD (auto-detected if <stem>_head.psd exists)")
+    p.add_argument("--head-meta", type=Path, default=None, help="Optional head_crop_meta.json matching --head-psd")
+    p.add_argument("--back-hair-inpaint", type=Path, default=None, help="Optional AI-inpainted back hair RGBA replacing blurred occlusion fill")
     args = p.parse_args()
     build_commercial_layout(
         args.psd, args.out_dir, args.name, args.ref,
         extract_ribbon=not args.no_ribbon,
         split_eye_highlights=not args.no_eye_highlights,
         joints_override_path=args.joints_override,
+        head_psd_path=args.head_psd,
+        head_meta_path=args.head_meta,
+        back_hair_inpaint_path=args.back_hair_inpaint,
     )

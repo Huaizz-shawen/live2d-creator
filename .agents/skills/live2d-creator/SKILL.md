@@ -58,36 +58,36 @@ projects/<character_slug>/
 ## Tier 1: Fast Commercial Baseline (`v1.4` One-Command Pipeline)
 
 ### Stage 1: Front Portrait & Open-Mouth RGBA Preparation
-1. Generate a symmetrical, front-facing half-body portrait on pure white (`#FFFFFF`) using
-   `image-generator` and the prompt template in [prompts.md](./references/prompts.md).
+1. Generate a symmetrical, front-facing half-body portrait on pure white (`#FFFFFF`) — or native transparent RGBA when supported — using `image-generator` and the prompt template + **5 Anti-Decomp-Failure Composition Rules** in [prompts.md](./references/prompts.md) (avoid occluded handheld props, hair draping over arms, large sheer lace, skin-hugging pendants, and tight asymmetrical bracers when planning swappable prop hands).
 2. **STOP & get user approval** on the front portrait before continuing.
 3. Generate a pixel-aligned **open-mouth** variant (see [prompts.md](./references/prompts.md)) so
    `See-through` produces a complete open mouth layer for 3-layer splitting + tongue-out.
 4. Mat to clean transparent RGBA and visually inspect the checkerboard preview via `read_file`:
-   ```bash
-   python3 .agents/skills/live2d-creator/scripts/step1_remove_bg.py \
-     projects/<slug>/01_portrait/portrait_open_mouth.jpg \
-     projects/<slug>/01_portrait/portrait_open_mouth_rgba.png \
-     --preview projects/<slug>/01_portrait/matting_qa.png
-   ```
-   - **Check**: Exterior & hair-gap pockets are cleanly green-checkerboarded; white clothes,
-     eyewhites, and teeth remain 100% opaque.
+   - **Recommended for complex hair/ribbons/sheer sleeves (`BiRefNet_HR-matting`, 2048px GPU, ~2s)**:
+     ```bash
+     python3 .agents/skills/live2d-creator/scripts/step1_remove_bg.py \
+       projects/<slug>/01_portrait/portrait_open_mouth.jpg \
+       projects/<slug>/01_portrait/portrait_open_mouth_rgba.png \
+       --remote-birefnet \
+       --preview projects/<slug>/01_portrait/matting_qa.png
+     ```
+   - **Zero-GPU local white-bg fallback** (or native transparent RGBA auto-passthrough): omit `--remote-birefnet` (or pass a precomputed `--matte <matte.png>`).
+   - **Check**: Exterior & enclosed hair/ribbon/hand pockets are cleanly green-checkerboarded; white clothes, eyewhites, and teeth remain 100% opaque.
 
-### Stage 2: Remote GPU `See-through` Layer Decomposition
-Run the remote GPU decomposition wrapper (uploads RGBA → runs `See-through` at `1280` with
-`--save_to_psd --tblr_split` on `$LIVE2D_GPU_HOST` configured in `.env` → pulls `.psd` locally):
+### Stage 2: Remote GPU Dual-Scale `See-through` Layer Decomposition
+Run the remote GPU decomposition wrapper (Pass 1 full-body `See-through` + Pass 2 automatic **2× face-anchored head crop** for crisp eyelashes, irises, mouth, and earrings; pass `dual_sr` as the 4th arg to enable frequency-preserving `RealESRGAN_x4plus_anime_6B` high-frequency line injection without washing out painted brushwork):
 ```bash
 bash .agents/skills/live2d-creator/scripts/step2_seethrough_remote.sh \
   projects/<slug>/01_portrait/portrait_open_mouth_rgba.png \
   projects/<slug>/02_layers \
-  1280
+  1280 \
+  dual
 ```
-- **Verify**: Confirm `projects/<slug>/02_layers/*.psd` exists and is non-empty (~5–15 MB).
+- **Verify**: Confirm `projects/<slug>/02_layers/*.psd` (plus `*_head.psd` & `head_crop_meta.json` in `dual`/`dual_sr` mode) exist and are non-empty.
+- *(Optional, for long-haired characters with smeared/empty middle back hair)*: Generate an AI-inpainted back hair RGBA using Prompt #6 in [prompts.md](./references/prompts.md) and pass `--back-hair-inpaint` to Stage 3.
 
-### Stage 3 & Stage 4: One-Command Commercial Layout, Rigging & Export
-Run [`run_pipeline.py`](./scripts/run_pipeline.py) (executes `step3_build_layout.py` → auto-starts
-headless `psd2live` MCP `--profile full` on port `23871` → runs `step4_rig_and_export.py` →
-automatically terminates MCP server in `finally:`):
+### Stage 3, 3.5 & 4: One-Command Layout, 12-Gate Automated QA, Rigging & Export
+Run [`run_pipeline.py`](./scripts/run_pipeline.py) (executes `step3_build_layout.py` with automatic 2× head-pass merge → runs **Step 3.5 `step3_5_verify_layers.py` 12-gate layer integrity audit** generating `qa_verify/ref_vs_layout_1to1.png` + signed SHA-256 `qa_receipt.json` → auto-starts headless `psd2live` MCP `--profile full` on port `23871` → runs `step4_rig_and_export.py` → terminates MCP server in `finally:`):
 ```bash
 python3 .agents/skills/live2d-creator/scripts/run_pipeline.py \
   --psd projects/<slug>/02_layers/portrait_open_mouth_rgba.psd \
@@ -95,7 +95,21 @@ python3 .agents/skills/live2d-creator/scripts/run_pipeline.py \
   --name <slug> \
   --project-dir projects/<slug>
 ```
-> **Optional flags**: `--no-ribbon`, `--joints-override joints.json`, `--skip-exports`.
+> **Optional flags**: `--head-psd`, `--back-hair-inpaint`, `--strict-verify`, `--skip-verify`, `--no-ribbon`, `--joints-override joints.json`, `--skip-exports`.
+> **Validator Mutation Self-Test**: Verify the 12-gate suite itself catches 10/10 injected defects via `python3 .agents/skills/live2d-creator/scripts/step3_5_verify_layers.py --self-test`.
+
+### Stage 4.5: Interactive Browser Face-Tracking Stage & Zero-Dep Node CDP QA
+Upgrade any exported `*_web/` bundle with zero-install **MediaPipe Webcam Face Tracking**, drag-to-flick hair/cloth wind physics, and a live Skeleton/Collider debug overlay — then run the zero-dependency Node.js CDP automated FPS + 4-law physics + 6-pose extreme-angle test:
+```bash
+python3 .agents/skills/live2d-creator/scripts/enhance_web_stage.py \
+  projects/<slug>/04_model/exports/<slug>_web --title "<Display Name>"
+
+node .agents/skills/live2d-creator/scripts/step4_5_cdp_qa.mjs \
+  --web-dir projects/<slug>/04_model/exports/<slug>_web \
+  --out-dir projects/<slug>/04_model/qa_renders/cdp_qa \
+  --strict
+```
+- **Outputs**: `cdp_6pose_sheet.png` (6-angle live WebGL contact sheet) + signed `cdp_qa_receipt.json` (FPS, Avg/P95/Max ms, 4 physics laws: Rest Stability / Wind-Yaw Impulse / Damped Recovery / 30–120Hz FPS Independence, and SHA-256 of `.p2lrt` + `.wasm`).
 
 ---
 
@@ -194,7 +208,7 @@ Before presenting ANY deliverable to the user, inspect ALL of the following via 
 - [prompts.md](./references/prompts.md) — Battle-tested prompt templates for front portrait, open-mouth, sub-pixel aligned alternate outfit/hairstyle, and real-photo-guided bare anime hands + props.
 
 ### Scripts
-- **Tier 1 (v1.4 Baseline)**: [`run_pipeline.py`](./scripts/run_pipeline.py), [`step1_remove_bg.py`](./scripts/step1_remove_bg.py), [`step2_seethrough_remote.sh`](./scripts/step2_seethrough_remote.sh), [`step3_build_layout.py`](./scripts/step3_build_layout.py), [`step4_rig_and_export.py`](./scripts/step4_rig_and_export.py), [`hand_generator.py`](./scripts/hand_generator.py), [`pipeline_config.py`](./scripts/pipeline_config.py).
+- **Tier 1 (v1.4–v3.1 Baseline & Automated QA)**: [`run_pipeline.py`](./scripts/run_pipeline.py), [`step1_remove_bg.py`](./scripts/step1_remove_bg.py), [`step1_birefnet_remote.sh`](./scripts/step1_birefnet_remote.sh), [`step2_seethrough_remote.sh`](./scripts/step2_seethrough_remote.sh), [`step3_build_layout.py`](./scripts/step3_build_layout.py), [`step3_5_verify_layers.py`](./scripts/step3_5_verify_layers.py), [`step4_rig_and_export.py`](./scripts/step4_rig_and_export.py), [`enhance_web_stage.py`](./scripts/enhance_web_stage.py), [`step4_5_cdp_qa.mjs`](./scripts/step4_5_cdp_qa.mjs), [`hand_generator.py`](./scripts/hand_generator.py), [`pipeline_config.py`](./scripts/pipeline_config.py).
 - **Tier 2 (v3.0 Ultimate)**:
   - [`v3_hand_prop_4layer_splitter.py`](./scripts/v3_hand_prop_4layer_splitter.py) — Reusable 4-layer handheld prop splitter, unclipped pivot-centered rotation placer, 2-layer collar splitter, and dynamic chin-cast neck shadow generator.
   - [`v3_ultimate_reference_rig.py`](./scripts/v3_ultimate_reference_rig.py) — Full production-verified 157-parameter / 56-physics `v3.0 Ultimate` MCP rigging & export reference script.
