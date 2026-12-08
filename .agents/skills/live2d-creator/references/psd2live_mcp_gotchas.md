@@ -56,3 +56,13 @@ Hard-won rules discovered during production Live2D builds (`utakata_tsukino` v1.
     - Synchronous ops (`swing_put`, `hit_area_preset`) must NOT receive `wait_ms`.
     - `view_render_poses` accepts `background` in `["transparent", "checkerboard"]` and max `columns=3`.
     - Full-scaffold modifiers (`eye.highlight`, `mouth.tongue`, `outfit.ribbons`, `outfit.skirt`) require `targets = m1["targets"]`.
+
+13. **Interactive Parameter-Driven `swing_put` (`ParamCheekPuff`, `ParamEarDroop`) & `SwingDeformer.kt` Sign Rules**:
+    - `SwingAlgorithm.kt` ALWAYS ignores any custom `parameters` field passed to `swing_put` and creates a private output parameter `modifier:<swing_id>:7377696e673a<kind_hex>3a30` (`-1..+1`).
+    - When `physics_enabled=False`, NOTHING drives that private parameter until you bind a **`modifier_add(type="physics", version=1)`** taking your public slider (`ParamCheekPuff` / `ParamEarDroop`) in `inputs` and the generated `modifier:<id>:swing:...` parameter(s) in `outputs` (`scale=2.4`).
+    - **CRITICAL Normalization Rule for `[0.0, 1.0]` inputs**: `normalization` MUST include BOTH `"position": {"min": -10.0, "default": 0.0, "max": 10.0}` AND `"angle": {"min": 0.0, "default": 0.0, "max": 30.0}` (NEVER `[-30, 30]`, which maps `0.0` rest to `-30°` and warps the mesh at neutral rest!).
+    - **CRITICAL `SwingDeformer.kt` `lift` Sign Rule (`newAlong = px*L - b*sin(a) - lift*L*d^2`)**: **Positive `lift` (+0.25..+0.35)** *subtracts* from length (foreshortens/shrinks airplane ears cleanly!), whereas negative `lift` stretches ears longer! Combine positive `lift` with negative `zoom` (`-0.24`) so folded airplane ears shrink compactly instead of looking oversized.
+    - **Stacking >0.50 Cheek Puff**: Single `swing_put` clamps `zoom <= 0.50`; to boost cheek ballooning cleanly, stack a second localized lower-cheek `swing_put` (`offset_along=0.62, zoom=0.18`) and wire BOTH swing outputs into the same `phys_cheek_puff` modifier.
+    - **Chunking `keyform_apply`**: Keep `changes` array `<= 80` items per RPC call (larger arrays trigger `array length outside allowed range`).
+    - **Multi-Axis Hand & Prop Truth Tables**: Prefer `kind="normal"` (`0..1`) for `ParamOutfit`, `ParamPropMic`, and `ParamPropBoba` so multi-outfit hands (`m_hr_r`, `m_hw_r`, `ob_hr_r`, `ob_hw_r`) can use exact 2×3×2 opacity truth tables with zero `KEY_INCOMPLETE` or BlendShape-delta conflicts.
+    - **Chunky Knit Sleeve Ball-Joint Elbow Caps**: When splitting thick cardigan/sweater sleeves at the elbow, use a smooth circular radial cap (`dist_el <= R_sleeve`) on BOTH `arm_upper` (below elbow) and `arm_fore` (above elbow), paired with a circular elbow patch of radius `R_sleeve`, so 95°–125° bends never expose poking straight-cut sleeve corners.

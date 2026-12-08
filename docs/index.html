@@ -268,6 +268,11 @@
             <input id="sl-ear" type="range" min="0" max="1" step="0.01" value="0">
             <span class="val" id="v-ear">0.00</span>
           </label>
+          <label class="slider-row">
+            <span>冬日换装</span>
+            <input id="sl-outfit" type="range" min="0" max="1" step="1" value="0">
+            <span class="val" id="v-outfit">偶像装</span>
+          </label>
         </div>
       </div>
 
@@ -296,20 +301,21 @@ const CHARACTERS = [
     id: "dudu",
     name: "dudu · 偶像猫娘",
     short: "dudu",
-    sub: "v3.2 Tier 2",
-    tier: "v3.2 Tier 2",
-    spec: "131 参数 · 45 物理 · 11 股柔顺发丝 + 16 组表情",
-    desc: "二阶段面部精修旗舰版：11 股交错柔顺发丝 + 透眉刘海、哭红眼眶含泪、泪光温柔笑、Q 弹猫耳与委屈飞机耳、2D 果冻眼高光、偶像星星眼/爱心眼/黑化眼、真实鼓腮、多节颈椎 + 9 轴下巴影与 1:1 肩锁双臂。",
+    sub: "v3.3 Tier 3",
+    tier: "v3.3 Tier 3 Ultimate",
+    spec: "139 参数 · 47 物理 · 双服装换装 + 2 套 4 层手持道具 + 19 组表情",
+    desc: "三阶段旗舰版：一键切换「偶像舞台礼服 ↔ 冬日奶油针织开衫+冰蓝格纹裙+围巾」（双层领口/脖子分离 + 格纹裙摆物理 + 裸手招手），双服装通用「星钻偶像麦克风」与「草莓波霸奶茶」4 层遮挡道具；同步升级紧凑收小版飞机耳、+12% 强化版真实鼓腮、11 股柔顺发丝与 1:1 锁肩双 3 段臂。",
     bundle: "stage/models/dudu.p2lrt",
     icon: "stage/models/dudu.png",
     expLabels: {
       smile: "微笑", sad: "悲伤", angry: "生气", surprised: "惊讶",
       shy: "害羞", sleepy: "困倦", gloom: "阴沉",
-      TearyRedEyes: "哭红眼眶含泪", TearySmile: "泪光温柔笑", CatEarsDroop: "委屈飞机耳",
+      OutfitWinter: "换装·冬日针织", IdolMicSing: "道具·举麦歌回", BobaMilkTea: "道具·草莓奶茶",
+      TearyRedEyes: "哭红眼眶含泪", TearySmile: "泪光温柔笑", CatEarsDroop: "紧凑飞机耳",
       WinkSmile: "俏皮眨眼甜笑", StarryIdolEyes: "偶像星星眼", HeartIdolEyes: "心动爱心眼",
-      CheekPuffPout: "鼓腮嘟嘴生气", DarkYandereEyes: "冷感黑化失神", WavePose: "挥手打招呼",
+      CheekPuffPout: "强化鼓腮嘟嘴", DarkYandereEyes: "冷感黑化失神", WavePose: "挥手打招呼",
     },
-    clipLabels: ["待机 Idle", "眨眼 Blink", "招手 Wave", "歪头 Tilt", "害羞 Shy", "红眼凝视对标", "旗舰展示 Tier 2"],
+    clipLabels: ["待机 Idle", "眨眼 Blink", "招手 Wave", "歪头 Tilt", "害羞 Shy", "红眼凝视对标", "旗舰换装道具秀 Tier 3"],
   },
   {
     id: "libai",
@@ -433,6 +439,8 @@ function resetSlidersUI() {
   document.getElementById("v-puff").textContent = "0.00";
   document.getElementById("sl-ear").value = "0";
   document.getElementById("v-ear").textContent = "0.00";
+  document.getElementById("sl-outfit").value = "0";
+  document.getElementById("v-outfit").textContent = "偶像装";
 }
 
 function stopCamUI() {
@@ -650,6 +658,11 @@ document.getElementById("sl-ear").oninput = (e) => {
   const v = Number(e.target.value);
   document.getElementById("v-ear").textContent = v.toFixed(2);
   if (player) player.setParameter("ParamEarDroop", v);
+};
+document.getElementById("sl-outfit").oninput = (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("v-outfit").textContent = v >= 0.5 ? "冬日装" : "偶像装";
+  if (player) player.setParameter("ParamOutfit", v);
 };
 
 // Pointer gaze & wind drag
