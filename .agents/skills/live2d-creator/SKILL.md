@@ -195,10 +195,9 @@ Before presenting ANY deliverable to the user, inspect ALL of the following via 
    `ShowcaseV3_PhaseC.mp4`** — verify shoulders, elbows, forearms, wrists, and hands stay 100%
    connected across every single frame in BOTH outfits!
 2. **Zoomed crops extracted directly from exported `.mp4`**:
-   - **T-Pose (侧平举 `ParamArmRA=+72°, ParamArmLA=-72°`) + 112° Bent-Arm 2× Zoom Seam QA** —
-     ALWAYS render BOTH outfits in **±72° T-pose (侧平举)** AND **112° bent-arm** 2× zoomed armpit/sleeve/elbow crops!
-     Resting A-pose hides touching-sleeve seam errors, pocket nibbles, armpit trapezoid artifacts, and elbow overlap circles — especially on **white/cream/monochrome loose outerwear** (cardigans, hoodies, oversized coats).
-     When generating new portraits with loose monochrome outerwear, prefer **wide A-pose (arms spread 30°–40° cleanly clear of torso/pockets)** or a **single-pass multi-pose sheet** (all arm poses generated in ONE call to preserve knit/style consistency).
+   - **Wide-Open-Arms Asset Prep + Shoulder-Shielding Design + Dual Stress QA (`±72° T-Pose` & `±30° Yaw / ±10° BodyAngleX`)**:
+     - For loose/light/monochrome outerwear (cardigans, hoodies, coats), generate the outfit sheet with **arms spread wide open (`55°–65°`, pure `#FFFFFF` gap between sleeves and torso/pockets, zero hair overlapping shoulders/scarf)** and **generous shoulder-covering garments** (wide draped scarf/shawl or fuller lacy shoulder-strap ruffles) that completely conceal both shoulder rotation pivots (`arm_upper < topwear`, with `+24–40px` sleeve shoulder overlap buried behind the scarf/strap!). Warp each intact wide-pose sleeve cleanly onto the rest-pose arm axis (`sh -> wr`).
+     - ALWAYS verify BOTH outfits with: (a) **±72° T-pose (侧平举) + 112° bent-arm 2× zoom crops**, AND (b) **±30° Yaw + ±10° BodyAngleX + ±6° BodyAngleZ shoulder-turn stress test** (with bilateral mirror guard in `measure_shoulder_shifts` so neither shoulder ever drops to `0.0px`)!
    - **Collar + Neck + Chin Shadow (`Outfit B`)** — verify bare skin neck rises cleanly from behind
      white front collar flaps, with soft dark inner back-collar behind the neck.
    - **Right Mic Grip + Cuff**, **Right Peace Sign**, and **Left Boba Cup + Cuff** — verify true
