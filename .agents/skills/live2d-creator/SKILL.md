@@ -195,6 +195,10 @@ Before presenting ANY deliverable to the user, inspect ALL of the following via 
    `ShowcaseV3_PhaseC.mp4`** — verify shoulders, elbows, forearms, wrists, and hands stay 100%
    connected across every single frame in BOTH outfits!
 2. **Zoomed crops extracted directly from exported `.mp4`**:
+   - **T-Pose (侧平举 `ParamArmRA=+72°, ParamArmLA=-72°`) + 112° Bent-Arm 2× Zoom Seam QA** —
+     ALWAYS render BOTH outfits in **±72° T-pose (侧平举)** AND **112° bent-arm** 2× zoomed armpit/sleeve/elbow crops!
+     Resting A-pose hides touching-sleeve seam errors, pocket nibbles, armpit trapezoid artifacts, and elbow overlap circles — especially on **white/cream/monochrome loose outerwear** (cardigans, hoodies, oversized coats).
+     When generating new portraits with loose monochrome outerwear, prefer **wide A-pose (arms spread 30°–40° cleanly clear of torso/pockets)** or a **single-pass multi-pose sheet** (all arm poses generated in ONE call to preserve knit/style consistency).
    - **Collar + Neck + Chin Shadow (`Outfit B`)** — verify bare skin neck rises cleanly from behind
      white front collar flaps, with soft dark inner back-collar behind the neck.
    - **Right Mic Grip + Cuff**, **Right Peace Sign**, and **Left Boba Cup + Cuff** — verify true
