@@ -148,7 +148,35 @@ Use the reusable utilities in [`v3_hand_prop_4layer_splitter.py`](./scripts/v3_h
 2. **2-Layer Shirt Collar Split** (`split_outfit_collar_back_front`):
    - Extracts shaded back-collar + paints warm collarbone skin behind lower V-placket into
      `outfit_b_collar_back.png`, and clears the neck hole in `outfit_b_topwear.png` to `alpha = 0`.
-3. **Dynamic Chin-Cast Neck Shadow** (`generate_dynamic_neck_shadow`):
+   - When lifting a low neckline upward (`lift_collar_neckline_upward`), localize the lift strictly
+     to the **center collar/inner scarf** (`|x - cx| <= 110`, tapering to `0px` by `|x - cx| >= 158`)
+     so outer shoulder scarf drapes stay anchored low over both shoulder joints.
+3. **Loose Outerwear Hybrid Decomposition & Real-Photo Long-Sleeve Anatomy (Verified v3.7–v3.9)**:
+   - **Hybrid Wide-Scarf/Torso + Native Unwarped Sleeves**: For loose outerwear (cardigans, hoodies,
+     coats) where sleeves touch the torso/pockets, generate a 0.0px-aligned **wide-open-arms sheet**
+     to extract a **100% intact torso, pockets, and wide shoulder-draping scarf/ruffle** layered
+     **OVER** the upper arms (`arm_upper < topwear`) to hide ±30° shoulder seams — **NEVER**
+     anisotropically stretch/warp shorter wide-pose sleeves back onto rest-pose hands! Always keep
+     **100% native, unwarped rest-pose sleeves and ribbed cuffs** from the rest portrait.
+   - **Anatomical Inner Upper-Arm Width Reconstruction**: Resting torsos often occlude `20–26px` of
+     the inner upper sleeve, leaving raw cut upper arms visibly thinner than forearms (`~50px` vs
+     `~72px`). Mirror-reconstruct the occluded inner strip (`arm_upper` only, hidden behind `topwear`
+     at rest) with matching soft knit lineart so upper arms emerge at full anatomical width
+     (`>= forearm width`) in T-pose and bent-arm poses.
+   - **Concentric-Circle Seamless Long-Sleeve Elbow Joint (Real-Photo Modeled)**: Measure `R_EL = min(r_out_up, r_out_fo)`
+     at `el` (never larger than the sleeve's own half-width!). Give `arm_upper` (behind) an unclipped
+     concentric lower semicircle `dist_el <= R_EL` with soft knit rim outline so the bent outer elbow
+     forms ONE continuous C¹-tangent curve with **zero double-bulb**; keep `arm_fore` (in front)
+     100% opaque & unclipped for `sf_el >= 0`, strictly inside `R_EL - 0.4` with soft alpha feather
+     for `sf_el < 0`, and dissolve any harsh dark inner seam outline into warm cloth-crease beige at
+     the V-crook. Do **not** add an extra circular elbow disc on long sleeves.
+   - **Intact Cuff Rim Protection & Hand-to-Cuff Fit**: Never slice cuffs with an arbitrary fixed
+     `sf_wr` cutoff shorter than the hand skin boundary (`sf_hand_min`). Preserve 100% of the native
+     ribbed cuff bottom rim (excluding only `hand_skin` + its dark side-outline whiskers strictly
+     below `sf_hand_min + 1px`), tuck resting wrists `~32px` deep behind the cuff along the measured
+     wrist centerline, and verify rotated waving hands at **3× zoom** so the wrist sits dead-center
+     inside the cuff opening (accounting for rotation normal sign!).
+4. **Dynamic Chin-Cast Neck Shadow** (`generate_dynamic_neck_shadow`):
    - Generates soft V-curved warm rose-plum `fx_neck_shadow.png` for `Multiply` clipping onto `l05_neck`.
 
 ### Step C: Full `v3.0 Ultimate` MCP Rigging & Export
@@ -195,10 +223,12 @@ Before presenting ANY deliverable to the user, inspect ALL of the following via 
    `ShowcaseV3_PhaseC.mp4`** — verify shoulders, elbows, forearms, wrists, and hands stay 100%
    connected across every single frame in BOTH outfits!
 2. **Zoomed crops extracted directly from exported `.mp4`**:
-   - **T-Pose (侧平举 `ParamArmRA=+72°, ParamArmLA=-72°`) + 112° Bent-Arm 2× Zoom Seam QA** —
-     ALWAYS render BOTH outfits in **±72° T-pose (侧平举)** AND **112° bent-arm** 2× zoomed armpit/sleeve/elbow crops!
-     Resting A-pose hides touching-sleeve seam errors, pocket nibbles, armpit trapezoid artifacts, and elbow overlap circles — especially on **white/cream/monochrome loose outerwear** (cardigans, hoodies, oversized coats).
-     When generating new portraits with loose monochrome outerwear, prefer **wide A-pose (arms spread 30°–40° cleanly clear of torso/pockets)** or a **single-pass multi-pose sheet** (all arm poses generated in ONE call to preserve knit/style consistency).
+   - **T-Pose (侧平举 `ParamArmRA=+72°, ParamArmLA=-72°`), 112° Bent-Arm & 3× Wrist/Cuff Zoom Seam QA** —
+     ALWAYS render BOTH outfits in **±72° T-pose (侧平举)**, **112° bent-arm**, **±30° yaw shoulder turn**,
+     and **3× zoomed resting + waving cuff/wrist crops**! Verify: (a) upper arm width `>=` forearm width,
+     (b) bent outer elbow is ONE smooth continuous curve with zero double-bulb or hard dark bisecting line,
+     (c) resting & waving hands connect with **0.0px gap** and dead-centered wrists inside intact ribbed cuffs,
+     and (d) shoulder straps/scarf seal both shoulders cleanly at ±30° yaw.
    - **Collar + Neck + Chin Shadow (`Outfit B`)** — verify bare skin neck rises cleanly from behind
      white front collar flaps, with soft dark inner back-collar behind the neck.
    - **Right Mic Grip + Cuff**, **Right Peace Sign**, and **Left Boba Cup + Cuff** — verify true
@@ -207,6 +237,9 @@ Before presenting ANY deliverable to the user, inspect ALL of the following via 
    - **6 consecutive Twin-Tail swing frames** — verify fluid S-curve tip whip (never rigid sticks!).
 3. **`NeckFluidityV3` full-body + closeup MP4 frames** — verify curved cervical neck flex, gliding
    9-axis chin shadow, and head-leads-body S-curve lag.
+4. **GitHub Pages Static Bundle Cache-Busting (`docs/index.html`)**:
+   - ALWAYS append a version query string to every deployed `.p2lrt` URL (e.g., `stage/models/<char>.p2lrt?v=3.9`)
+     and bump it on every push/rollback so browser HTTP caches never serve a stale model bundle after Pages updates.
 
 ---
 
