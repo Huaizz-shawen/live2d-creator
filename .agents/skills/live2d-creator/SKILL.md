@@ -2,48 +2,64 @@
 name: live2d-creator
 description: >-
   End-to-end commercial-grade (up to 40k-RMB VTuber showcase quality) 2D illustration to Live2D
-  model pipeline. Use whenever the user asks to create, rig, upgrade, refine, or export a Live2D
-  model from a 2D anime character illustration (front portrait prep, white-bg matting, remote RTX
-  5090 See-through 21-layer decomposition, multi-strand silky hair & twin-tails, 2D jelly eyes &
-  5 FX eye modes, modifier-safe cheek puff, Dingxiang petite tongue, full second outfit with
-  2-layer collar/neck split, real-photo-guided 4-layer handheld props & hands, pure canvas-pixel
-  1:1 shoulder-locked dual 3-segment arms, multi-joint cervical neck spine + 9-axis chin shadow,
-  headless psd2live MCP rigging, BanG-Dream-benchmarked motions, VTube Studio / VBridger / CMO3 /
-  WebGL / MP4 / ProRes 4444 alpha MOV export).
+  model pipeline (v4.0). Use whenever the user asks to create, rig, upgrade, refine, or export a
+  Live2D model from a 2D anime character illustration (front portrait prep, Gemini Nano Banana 3
+  native RGBA multi-layer decomposition or remote RTX 5090 See-through fallback, per-outfit
+  independent component assembly for dedicated legs/sleeves/hands/collars, shared-bisector
+  seamless elbows & tilted-cuff lossless 5-finger hands, multi-strand silky hair & twin-tails,
+  2D jelly eyes & 5 FX eye modes, modifier-safe cheek puff, compact airplane ears, 4-layer
+  handheld props & hands, pure canvas-pixel 1:1 shoulder-locked dual 3-segment arms, multi-joint
+  cervical neck spine + 9-axis chin shadow, headless psd2live MCP rigging, BanG-Dream-benchmarked
+  motions, VTube Studio / VBridger / CMO3 / WebGL / MP4 / ProRes 4444 alpha MOV export).
 ---
 
-# Live2D Creator Pipeline (2D Illustration → v3.1 Commercial & v3.0 Ultimate Live2D)
+# Live2D Creator Pipeline (2D Illustration → v4.0 NB3 Native-Decomp & Ultimate Live2D)
 
-This skill encodes two proven, end-to-end production tiers for turning any 2D anime character
+This skill encodes our production-verified end-to-end pipeline for turning any 2D anime character
 illustration into a ready-to-stream VTube Studio (Standard + VBridger ARKit), interactive browser
-webcam stage, & Live2D animation package:
+webcam stage, & Live2D animation package — now powered by the **v4.0 Gemini Nano Banana 3 Native
+RGBA Decomposition Engine** + **Per-Outfit Independent Component Assembly**:
 
-- **Tier 1 — Production Commercial Baseline (`v3.1`, one-command)**: Symmetrical half-body front
-  portrait (transparent RGBA direct-gen via `image-generator` / local `codex exec -m gpt-6-sol` or
-  `BiRefNet_HR-matting`) → remote GPU dual-scale `See-through` (`Full + 2× Face Pass`) →
-  universal layout hygiene (Marigold facial Z-order fix, zero-visibility hallucinated layer pruning,
-  2-layer back-collar split + dark-rim cleanup, high-low back-skirt split behind legs, exterior
-  mouth skin-halo stripping for tint-safe `gloom`/`shy`/`angry`, 1:1 perpendicular wrist-width
-  locked open waving palm) → **12-gate automated layer QA + 10/10 mutation self-test** →
-  **live-measured 1:1 bilateral pure-rotation shoulder-locked dual arms** + `WinkSmile` +
-  BanG-Dream-benchmarked motions & full multi-format exports via [`run_pipeline.py`](./scripts/run_pipeline.py) →
-  **MediaPipe browser webcam stage + zero-dependency Node CDP 4-law physics & 6-pose QA**.
-- **Tier 2 — 40k-RMB Showcase Ultimate (`v3.0 Ultimate`, 157 params / 56 physics)**: Retains 100% of
-  Tier 1 and upgrades to flagship commercial fidelity:
-  1. **Silky Multi-Strand Hair (13 strands)** + **Alternate Silky Twin-Tails** (`parallel=0.03–0.15`, staggered delays & lift).
+- **Decomposition Engine Selection (v4.0)**:
+  - **Engine A — Default v4.0 (`gemini-nano-banana-3` Native RGBA Decomposition)**: Use whenever
+    `~/.local/bin/gemini-api` is configured with an AI Studio API key (`~/.config/gemini-api/config.yaml`).
+    Generates true transparent RGBA layers directly via 6 focused 3–6 layer `1K` calls (Head Macro 5L,
+    Eyes/Mouth Micro 6L, Outfit A Body 6L, Outfit B Macro 5L, Outfit B Torso/Skirt/Collar 3L, Handheld
+    Props 3L each) — **zero remote RTX 5090 GPU required, zero white-bg matting halos, zero brittle
+    color-threshold torso/prop splitters, clean semantic occlusion completion** (verified on `dudu v2.2`,
+    `IoU=0.965–0.998`, `60 FPS / 0 errors`). Read [nb3_native_decomp_engine.md](./references/nb3_native_decomp_engine.md) first!
+  - **Engine B — Offline / GPU Fallback (Remote RTX 5090 `See-through`)**: Use `step2_seethrough_remote.sh`
+    + `run_pipeline.py` when Gemini API is unavailable or for quick one-command Tier 1 baselines.
+
+- **Tier 1 — Production Commercial Baseline (`v3.1 / v4.0`, fast turnaround)**: Symmetrical half-body
+  front portrait → **NB3 Native RGBA Decomposition** (Calls 1–3, or `BiRefNet` + remote `See-through`
+  fallback) → universal layout hygiene (exact sub-pixel head registration, 2-layer back-collar split,
+  high-low back-skirt split behind legs, zero-halo tint-safe open mouth, 1:1 perpendicular wrist-width
+  locked open waving palm) → **12-gate automated layer QA** → **live-measured 1:1 bilateral
+  pure-rotation shoulder-locked dual arms** (with symmetry mirror guard) + `WinkSmile` +
+  BanG-Dream-benchmarked motions & full multi-format exports → **MediaPipe browser webcam stage +
+  zero-dependency Node CDP 60 FPS QA**.
+- **Tier 2/3 — 40k-RMB Showcase Ultimate (`v4.0 Ultimate`, 135–157 params / 45–56 physics)**: Retains
+  100% of Tier 1 and upgrades to flagship commercial fidelity:
+  1. **Silky Multi-Strand Hair (11–13 strands)** + **Alternate Silky Twin-Tails** (`parallel=0.03–0.15`, staggered delays & lift).
   2. **Top-Tier Eyes & Micro-Expressions**: 2D highlight jelly physics, 5 toggleable FX eye modes
-     (Normal / Starry / Heart / Dark Yandere / Spiral Dizzy), real modifier-safe cheek puff,
+     (Normal / Starry / Heart / Dark Yandere / Spiral Dizzy / Teary Red Eyes), stacked modifier-safe
+     cheek puff (`+12%` dual-swing), compact foreshortened airplane cat ears (`lift=+0.30, zoom=-0.24`),
      and built-in ambient particles (Hearts / Sparkle Stars / Anime Anger Vein).
-  3. **Full Alternate Outfit with 2-Layer Collar/Neck Split**: Back collar + collarbone fill (`draw_order=45`)
-     strictly behind `l05_neck (70)`, front collar flaps (`125`) strictly in front, plus dual-outfit
-     articulated sleeves.
-  4. **Real-Photo-Guided Hands & Non-Linear 4-Layer Handheld Props**: Dual 3-segment arms (`ArmRA/RB/WristR`,
-     `ArmLA/LB/WristL`), 7 hand gestures, and true 4-layer occlusion (`hand_grip_back < sleeve_cuff < prop < hand_grip_front`)
-     with unclipped circumscribed-radius pivot rotation.
-  5. **Bulletproof Shoulder Lock & Multi-Joint Cervical Neck**: Pure canvas-pixel `RotationDeformer`
-     1:1 measured shoulder-tracking chain (`0.00px` drift & `0.00px` forearm dislocation) + 2-segment
-     curved cervical neck spine (`swing_put` bottom-pinned) + `DeformFaceContour`-parented 9-axis
-     chin-cast `Multiply` neck shadow.
+  3. **Full Alternate Outfit via Per-Outfit Independent Component Assembly**: NEVER force-share
+     incompatible legs, sleeves, or collars across outfits! Each outfit owns its own silhouette-matched
+     parts (**dedicated per-outfit legs** `ob_legwear-r/l` extended `+42px` behind the skirt hem +
+     2-layer back collar + intact skirt + full-width sleeves + lossless 5-finger hands), bound to the
+     shared deformer hierarchy (`DeformPair_Legwear`, `top_parent`, `bot_parent`, `DeformArmR/L*`)
+     and cleanly toggled via `ParamOutfit` (`0.0` vs `1.0`) with strict unique `draw_order`.
+  4. **NB3 3-Layer (or Real-Photo-Guided 4-Layer) Handheld Props & Dual 3-Segment Arms**:
+     `ArmRA/RB/WristR` + `ArmLA/LB/WristL` using **shared elbow bisector (`v_mid`)** (0.0px rest crack!),
+     **tilted cuff-line lossless 5-finger hand extraction (`s_cuff(pf)`)**, and true 4-layer occlusion
+     (`hand_grip_back < sleeve_cuff < prop < hand_grip_front`) with unclipped circumscribed-radius pivot rotation.
+  5. **Bulletproof Shoulder Lock, Pure-Neck De-Duplication & Multi-Joint Cervical Neck**: Pure
+     canvas-pixel `RotationDeformer` 1:1 measured shoulder-tracking chain (with bilateral symmetry
+     mirror guard) + duplicate-shoulder-trimmed & `+18%` widened `l06_neck` + 2-segment curved cervical
+     neck spine (`swing_put` bottom-pinned) + `DeformFaceContour`-parented 9-axis chin-cast `Multiply` shadow.
 
 ## Project Directory Convention
 
@@ -52,11 +68,12 @@ Create a dedicated folder per character under `projects/<character_slug>/`:
 projects/<character_slug>/
 ├── 00_ref/            # Original user-provided character reference art & real hand photos
 ├── 01_portrait/       # Symmetrical front half-body portrait + open-mouth RGBA (+ alt outfit/hair)
-├── 02_layers/         # See-through 21-layer decomposed PSD(s) from RTX 5090
+├── 01_nb3_layers/     # (v4.0 Default) Gemini Nano Banana 3 native RGBA 1K multi-layer packs
+├── 02_layers/         # (Fallback) See-through 21-layer decomposed PSD(s) from RTX 5090
 ├── 03_layout/         # Tier 1 psd2live-layout JSON + parts + arm_joints.json + debug QA
-├── 03_layout_v3_0/    # (Tier 2) Multi-strand hair, alt outfit/hair, 4-layer hands/props, FX parts
+├── 03_layout_v3_0/    # (Tier 2/3) Multi-strand hair, per-outfit independent parts, 4-layer props, FX
 ├── 04_model/          # Tier 1 <slug>.psd2live + qa_renders/ + exports/
-└── 10_model_v3_0/     # (Tier 2) v3.0 Ultimate <slug>.psd2live + qa_renders/ + exports/
+└── 06_model_v3_0/     # (Tier 2/3) v4.0 Ultimate <slug>.psd2live + qa_renders/ + exports/
 ```
 
 ---
@@ -79,8 +96,16 @@ projects/<character_slug>/
    - **Zero-GPU local white-bg fallback** (or native transparent RGBA auto-passthrough): omit `--remote-birefnet` (or pass a precomputed `--matte <matte.png>`).
    - **Check**: Exterior & enclosed hair/ribbon/hand pockets are cleanly green-checkerboarded; white clothes, eyewhites, and teeth remain 100% opaque.
 
-### Stage 2: Remote GPU Dual-Scale `See-through` Layer Decomposition
-Run the remote GPU decomposition wrapper (Pass 1 full-body `See-through` + Pass 2 automatic **2× face-anchored head crop** for crisp eyelashes, irises, mouth, and earrings; pass `dual_sr` as the 4th arg to enable frequency-preserving `RealESRGAN_x4plus_anime_6B` high-frequency line injection without washing out painted brushwork):
+### Stage 2: Native Layer Decomposition (`v4.0` NB3 Default or Remote `See-through` Fallback)
+- **Engine A — Default (`gemini-nano-banana-3` Native RGBA Decomposition, `--image-size 1K`)**:
+  Follow the exact 6-call recipe in [nb3_native_decomp_engine.md](./references/nb3_native_decomp_engine.md)
+  to decompose the `1:1` head crop (Head Macro 5L + Eyes/Mouth Micro 6L), `2:3` primary outfit body (6L),
+  optional alternate outfit (Macro 5L + Torso/Skirt/Collar 3L), and handheld props (3L each) into
+  `projects/<slug>/01_nb3_layers/` with `--background transparent --thinking-level high --output-mime-type image/png --image-size 1K`.
+  - **Verify**: Confirm every call returned the expected number of crisp transparent PNGs and reassemble
+    at 1:1 (`IoU >= 0.96`, `MAE <= 9.0`).
+- **Engine B — Offline/GPU Fallback (Remote RTX 5090 Dual-Scale `See-through`)**:
+  Run the remote GPU decomposition wrapper (Pass 1 full-body `See-through` + Pass 2 automatic **2× face-anchored head crop** for crisp eyelashes, irises, mouth, and earrings; pass `dual_sr` as the 4th arg to enable frequency-preserving `RealESRGAN_x4plus_anime_6B` high-frequency line injection without washing out painted brushwork):
 ```bash
 bash .agents/skills/live2d-creator/scripts/step2_seethrough_remote.sh \
   projects/<slug>/01_portrait/portrait_open_mouth_rgba.png \
@@ -89,7 +114,7 @@ bash .agents/skills/live2d-creator/scripts/step2_seethrough_remote.sh \
   dual
 ```
 - **Verify**: Confirm `projects/<slug>/02_layers/*.psd` (plus `*_head.psd` & `head_crop_meta.json` in `dual`/`dual_sr` mode) exist and are non-empty.
-- *(Optional, for long-haired characters with smeared/empty middle back hair)*: Generate an AI-inpainted back hair RGBA using Prompt #6 in [prompts.md](./references/prompts.md) and pass `--back-hair-inpaint` to Stage 3.
+- *(Optional for Engine B long-haired characters with smeared/empty middle back hair)*: Generate an AI-inpainted back hair RGBA using Prompt #6 in [prompts.md](./references/prompts.md) and pass `--back-hair-inpaint` to Stage 3.
 
 ### Stage 3, 3.5 & 4: One-Command Layout, 12-Gate Automated QA, Rigging & Export
 Run [`run_pipeline.py`](./scripts/run_pipeline.py) (executes `step3_build_layout.py` with automatic 2× head-pass merge → runs **Step 3.5 `step3_5_verify_layers.py` 12-gate layer integrity audit** generating `qa_verify/ref_vs_layout_1to1.png` + signed SHA-256 `qa_receipt.json` → auto-starts headless `psd2live` MCP `--profile full` on port `23871` → runs `step4_rig_and_export.py` → terminates MCP server in `finally:`):
@@ -118,27 +143,31 @@ node .agents/skills/live2d-creator/scripts/step4_5_cdp_qa.mjs \
 
 ---
 
-## Tier 2: Upgrading to `v3.0 Ultimate` (40k-RMB Showcase Workflow)
+## Tier 2/3: Upgrading to `v4.0 Ultimate` (40k-RMB Showcase Workflow)
 
-Before editing or rigging any Tier 2 assets, read **both**
-[hands_props_layering_and_neck_guide.md](./references/hands_props_layering_and_neck_guide.md) and
+Before editing or rigging any Tier 2/3 assets, read **all three**:
+[nb3_native_decomp_engine.md](./references/nb3_native_decomp_engine.md),
+[hands_props_layering_and_neck_guide.md](./references/hands_props_layering_and_neck_guide.md), and
 [psd2live_mcp_gotchas.md](./references/psd2live_mcp_gotchas.md).
 
 ### Step A: Generate Pixel-Aligned Alternate Assets & Real-Photo-Guided Hands
 1. **Second Outfit & Alternate Hairstyle**: Generate sub-pixel aligned variants referencing the
-   approved front portrait (templates in [prompts.md](./references/prompts.md)), matte with
-   `step1_remove_bg.py`, and run `step2_seethrough_remote.sh` on each to extract clean `topwear`,
-   `skirt`, `left/right_arm`, and `back_hair` / `twin_tail` parts.
+   approved front portrait (templates in [prompts.md](./references/prompts.md)). With **Engine A (v4.0 NB3)**,
+   run Calls 4 & 5 directly on the Outfit B portrait to obtain clean back hair, armless body+clean winter
+   thighs, intact skirt under cardigan, back-collar rim, and full-width knit arms+hands (zero `See-through`
+   needed!). With Engine B fallback, matte with `step1_remove_bg.py` and run `step2_seethrough_remote.sh`.
 2. **Real-Photo-Guided Handheld Props & Hands**:
    - **Never** use procedural ovals for gripping hands. Capture or source a real hand photo matching
      the raised arm's exact forearm entry angle (Right hand = forearm from bottom-right; Left hand =
      forearm from bottom-left).
    - Generate bare-wrist anime hand + prop on flat `#FFFFFF` using the real-photo prompt templates
-     in [prompts.md](./references/prompts.md).
+     in [prompts.md](./references/prompts.md), then decompose into 3 clean native RGBA layers
+     (`back_hand`, `intact_prop`, `front_fingers`) via **NB3 Call 6** (preferred — zero color-threshold
+     splitting!).
 
-### Step B: Prepare 4-Layer Hands/Props, 2-Layer Collar Split & Dynamic Neck Shadow
-Use the reusable utilities in [`v3_hand_prop_4layer_splitter.py`](./scripts/v3_hand_prop_4layer_splitter.py):
-1. **4-Layer Handheld Split** (`split_shaft_prop_hand_4layer` / `split_cup_prop_hand_4layer`):
+### Step B: Prepare Per-Outfit Independent Parts, 4-Layer Hands/Props & Seam-Free Arms
+Use [`v3_hand_prop_4layer_splitter.py`](./scripts/v3_hand_prop_4layer_splitter.py) + the v4.0 NB3 assembly helpers in [nb3_native_decomp_engine.md](./references/nb3_native_decomp_engine.md):
+1. **4-Layer Handheld Placement** (NB3 Call 6 native 3-layer preferred; fallback `split_shaft_prop_hand_4layer` / `split_cup_prop_hand_4layer`):
    - Splits each hand+prop image into `hand_grip_back` (wrist + rear palm), `prop` (complete prop
      with shaft cleanly inpainted behind fingers), and `hand_grip_front` (ONLY thumb + 4 curled
      fingers with soft upper-palm feather strictly above the sleeve cuff).
@@ -170,27 +199,46 @@ Use the reusable utilities in [`v3_hand_prop_4layer_splitter.py`](./scripts/v3_h
      100% opaque & unclipped for `sf_el >= 0`, strictly inside `R_EL - 0.4` with soft alpha feather
      for `sf_el < 0`, and dissolve any harsh dark inner seam outline into warm cloth-crease beige at
      the V-crook. Do **not** add an extra circular elbow disc on long sleeves.
-   - **Intact Cuff Rim Protection & Hand-to-Cuff Fit**: Never slice cuffs with an arbitrary fixed
-     `sf_wr` cutoff shorter than the hand skin boundary (`sf_hand_min`). Preserve 100% of the native
-     ribbed cuff bottom rim (excluding only `hand_skin` + its dark side-outline whiskers strictly
-     below `sf_hand_min + 1px`), tuck resting wrists `~32px` deep behind the cuff along the measured
-     wrist centerline, and verify rotated waving hands at **3× zoom** so the wrist sits dead-center
-     inside the cuff opening (accounting for rotation normal sign!).
+   - **Intact Cuff Rim Protection, Tilted-Cuff Lossless 5-Finger Split & Hand-to-Cuff Fit (Verified v3.9 → v4.2)**:
+     Never slice cuffs with an arbitrary fixed `sf_wr` cutoff, and **NEVER** filter bare resting hands
+     by `is_skin` largest connected component (dark anime lineart separates shaded outer fingers into
+     smaller components and clips them!). On an isolated NB3 arm layer, use `is_skin` ONLY to linearly
+     fit the tilted straight cuff bottom edge `s_cuff(pf) = slope * pf + intercept`, keep flared outer
+     cuff corners strictly on the sleeve, preserve **100% of ALL foreground pixels below `s_cuff(pf) - 2px`**
+     on the hand (all 5 fingers + dark outlines + shaded fingers lossless!), tuck resting wrists `~32px`
+     deep behind the cuff along the measured wrist centerline, and verify rotated waving hands at **3× zoom**.
+   - **Shared Elbow Bisector Law (`v_mid = normalize(vu + vf)`)**: Upper-arm (`vu`) and forearm (`vf`)
+     axes differ by ~10° at rest; splitting by separate `su <= 0` and `sf_el >= 0` leaves a 2px inner-elbow
+     wedge crack! ALWAYS partition across ONE shared bisector `s_mid = (p - el) · v_mid` with `s_mid <= +2.0`
+     (upper) and `s_mid >= -2.0` (forearm) so `max(up_a, fo_a) == 1.000` everywhere at rest.
+   - **Per-Outfit Independent Component Assembly (Dedicated Per-Outfit Legs, Sleeves & Collars)**:
+     NEVER force Outfit B to reuse Outfit A's thighs/legwear (`l02/l03_legwear`) when skirt hems, thigh
+     accessories (garters/stockings), or back-skirt tails differ! Extract dedicated clean Outfit B thighs
+     (`ob_legwear-r/l`) directly from NB3 Outfit B's armless body layer below `ob_bottomwear`, extend
+     each thigh `+42px` smoothly upward along its edge slopes behind the skirt hem, bind them to the same
+     `DeformPair_Legwear` parent at unique `draw_order` (`44/46`, strictly behind skirts `52/54`), and
+     crossfade both sets cleanly on `ParamOutfit` (`0.0` vs `1.0`). Also explicitly exclude back-skirt
+     tail hues from Outfit A's `garter_zone` so zero tail slivers attach to `l03_legwear-l`.
+   - **Pure-Neck De-Duplication & Balanced Neck Calibration (`l06_neck`)**: Trim NB3's bare outer shoulder
+     wings (`|x - cx| <= 88–94px`, strictly inside garment straps/collars) to prevent duplicate shoulders
+     peeking out at ±30° yaw, widen `l06_neck` horizontally `+15–18%` for natural proportions, and apply
+     center-only collar lift (`+9–16px` inside `|x - cx| <= 110px`).
 4. **Dynamic Chin-Cast Neck Shadow** (`generate_dynamic_neck_shadow`):
    - Generates soft V-curved warm rose-plum `fx_neck_shadow.png` for `Multiply` clipping onto `l05_neck`.
 
-### Step C: Full `v3.0 Ultimate` MCP Rigging & Export
-Adapt [`v3_ultimate_reference_rig.py`](./scripts/v3_ultimate_reference_rig.py) for the character's
-layout directory and coordinates, ensuring these **6 non-negotiable engineering invariants**:
-1. **Enforce `layer_draw_order` (NOT `rig_edit_structure`) after ALL modifiers**, and assert zero ties:
-   - `outfit_b_collar_back (45) < l05_neck (70) < fx_neck_shadow (72) < outfit_b_topwear (125) < l11_face (130)`
-   - Right arm 4-layer stack: `hand_grip_r_back (416) < forearm_r_cuff (420–423) < prop_mic (426) < hand_grip_r_front (430)`
-   - Left arm 4-layer stack: `hand_grip_l_back (446) < forearm_l_cuff (450–453) < prop_boba (456) < hand_grip_l_front (460)`
-2. **Pure Canvas-Pixel 1:1 Shoulder-Tracking Chain**:
+### Step C: Full `v4.0 Ultimate` MCP Rigging & Export
+Adapt [`v3_ultimate_reference_rig.py`](./scripts/v3_ultimate_reference_rig.py) (or `projects/dudu_v2/rig_dudu_v2_tier3.py` for v4.0 NB3 multi-outfit models) ensuring these **6 non-negotiable engineering invariants**:
+1. **Enforce `layer_draw_order` (NOT `rig_edit_structure`) after ALL modifiers**, and assert zero ties (`real_ties={}`):
+   - Per-outfit legs strictly behind both skirts: `l01_bottomwear_back (30) < l02/l03_legwear (40/42) < ob_legwear_r/l (44/46) < l04_bottomwear (52) < ob_bottomwear (54)`
+   - Collar/neck stack: `outfit_b_collar_back (60) < l05_collar_back (62) < l06_neck (74) < fx_neck_shadow (78) < upper_arms (84–90) < topwear (110/114) < face (150)`
+   - Right arm 4-layer stack: `hand_grip_r_back (354) < hands (358–364) < forearm_r_cuff (370–374) < prop_mic (382) < hand_grip_r_front (388)`
+   - Left arm 4-layer stack: `hand_grip_l_back (394) < hands (398–400) < forearm_l_cuff (406–410) < prop_boba (418) < hand_grip_l_front (424)`
+2. **Pure Canvas-Pixel 1:1 Shoulder-Tracking Chain (+ Bilateral Symmetry Mirror Guard)**:
    - **NEVER** move `RotationDeformer`s inside `DeformBodyZBreath` (`[0..1]` `WarpDeformer` teleports
      child forearms `+530px`!) and **NEVER** put torso-only `swing_put` on topwear without arms.
    - Keep `DeformShoulderR/LBodyXY → DeformShoulderR/LBodyZ → DeformArmR/LUpper → Fore → Wrist` at
-     canvas root, driven by 1:1 template-matched shoulder `(dx, dy)` shifts across `BodyAngleX/Y/Z` & `Breath`.
+     canvas root, driven by 1:1 template-matched shoulder `(dx, dy)` shifts across `BodyAngleX/Y/Z` & `Breath`
+     (auto-mirroring `(-dx_opp, dy_opp)` if either side's `bx_pos`/`bx_neg` drops out `< 5px`).
 3. **Multi-Joint Cervical Neck Spine**:
    - Add bottom-pinned 2-segment `swing_put(fulcrum="bottom", preset="hair", parallel=0.14, delay=0.60)`
      on `l05_neck`, parent `fx_neck_shadow` directly to `DeformFaceContour` (`masked_by=[ArtMeshNeck]`,
@@ -223,12 +271,17 @@ Before presenting ANY deliverable to the user, inspect ALL of the following via 
    `ShowcaseV3_PhaseC.mp4`** — verify shoulders, elbows, forearms, wrists, and hands stay 100%
    connected across every single frame in BOTH outfits!
 2. **Zoomed crops extracted directly from exported `.mp4`**:
+   - **Cross-Outfit Lower-Body + 3× Hands & Thighs Comparison Sheet (Mandatory v4.2 Gate)** —
+     ALWAYS render side-by-side zoomed live crops of BOTH Outfit A & Outfit B lower body, both resting
+     hands (verify **all 5 fingers + dark outlines + shaded back fingers 100% intact** and **0.0px wrist gap**),
+     and both outfits' thighs (verify **0 missing outer contours**, **0 cross-outfit garter bleed**, and
+     **0 back-skirt tail slivers** attached to leg meshes).
    - **T-Pose (侧平举 `ParamArmRA=+72°, ParamArmLA=-72°`), 112° Bent-Arm & 3× Wrist/Cuff Zoom Seam QA** —
      ALWAYS render BOTH outfits in **±72° T-pose (侧平举)**, **112° bent-arm**, **±30° yaw shoulder turn**,
      and **3× zoomed resting + waving cuff/wrist crops**! Verify: (a) upper arm width `>=` forearm width,
-     (b) bent outer elbow is ONE smooth continuous curve with zero double-bulb or hard dark bisecting line,
-     (c) resting & waving hands connect with **0.0px gap** and dead-centered wrists inside intact ribbed cuffs,
-     and (d) shoulder straps/scarf seal both shoulders cleanly at ±30° yaw.
+     (b) **0.0px inner-elbow wedge crack** at rest & ONE smooth continuous curve at 112° bend with zero
+     double-bulb or hard dark bisecting line, (c) resting & waving hands connect with **0.0px gap** and
+     dead-centered wrists inside intact ribbed cuffs, and (d) **0 duplicate bare shoulders** peeking at ±30° yaw.
    - **Collar + Neck + Chin Shadow (`Outfit B`)** — verify bare skin neck rises cleanly from behind
      white front collar flaps, with soft dark inner back-collar behind the neck.
    - **Right Mic Grip + Cuff**, **Right Peace Sign**, and **Left Boba Cup + Cuff** — verify true
@@ -246,8 +299,9 @@ Before presenting ANY deliverable to the user, inspect ALL of the following via 
 ## Deep Technical References & Reusable Scripts
 
 ### References
-- [hands_props_layering_and_neck_guide.md](./references/hands_props_layering_and_neck_guide.md) — **Read first for Tier 2**: 4-layer handheld occlusion stack, real-photo hand prep & unclipped pivot math, 2-layer collar split, pure-rotation 1:1 shoulder lock, multi-joint cervical spine, `parallel` hair physics trap, and direct-from-MP4 QA.
-- [psd2live_mcp_gotchas.md](./references/psd2live_mcp_gotchas.md) — 11 verified `psd2live` MCP rules (`layer_draw_order` vs `rig_edit_structure`, no `RotationDeformer` inside `WarpDeformer`, `m7` parent re-query, off-canvas `[0, 60]` hide trick, `swing_put` lowercase enums & `parallel`, `keyform_apply`, `modifier_add(type="motion")`).
+- [nb3_native_decomp_engine.md](./references/nb3_native_decomp_engine.md) — **Read first for v4.0**: `gemini-nano-banana-3` native RGBA 6-call decomposition recipe, `1K` reliability law, sub-pixel `head_crop_1to1` affine mapping, and the 5 non-negotiable v4.0–v4.2 assembly invariants (per-outfit independent legs/components, shared elbow bisector `v_mid`, tilted-cuff lossless 5-finger split, duplicate-shoulder neck trim, bilateral shoulder-lock symmetry guard).
+- [hands_props_layering_and_neck_guide.md](./references/hands_props_layering_and_neck_guide.md) — **Read for Tier 2/3**: 4-layer handheld occlusion stack, real-photo hand prep & unclipped pivot math, 2-layer collar split, pure-rotation 1:1 shoulder lock, multi-joint cervical spine, `parallel` hair physics trap, and direct-from-MP4 QA.
+- [psd2live_mcp_gotchas.md](./references/psd2live_mcp_gotchas.md) — 14 verified `psd2live` MCP & v4.0 assembly rules (`layer_draw_order` vs `rig_edit_structure`, no `RotationDeformer` inside `WarpDeformer`, `m7` parent re-query, off-canvas `[0, 60]` hide trick, `swing_put` lowercase enums & `parallel`, `keyform_apply`, `modifier_add(type="motion")`, and v4.0 NB3 per-outfit independent assembly invariants).
 - [commercial_benchmarks.md](./references/commercial_benchmarks.md) — BanG Dream! 2023 & v3.0 Ultimate 40k-RMB showcase parameter, physics, timing, and calibration benchmarks.
 - [prompts.md](./references/prompts.md) — Battle-tested prompt templates for front portrait, open-mouth, sub-pixel aligned alternate outfit/hairstyle, and real-photo-guided bare anime hands + props.
 
