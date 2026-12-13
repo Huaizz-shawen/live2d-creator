@@ -273,6 +273,16 @@
             <input id="sl-outfit" type="range" min="0" max="1" step="1" value="0">
             <span class="val" id="v-outfit">偶像装</span>
           </label>
+          <label class="slider-row">
+            <span>眉动嘴型</span>
+            <input id="sl-mf7" type="range" min="-1" max="1" step="0.02" value="0">
+            <span class="val" id="v-mf7">标准</span>
+          </label>
+          <label class="slider-row">
+            <span>炫光眼镜</span>
+            <input id="sl-glasses" type="range" min="0" max="1" step="1" value="0">
+            <span class="val" id="v-glasses">关</span>
+          </label>
         </div>
       </div>
 
@@ -321,16 +331,17 @@ const CHARACTERS = [
     id: "dudu-v2",
     name: "dudu v2 · NB3 原生拆层版",
     short: "dudu v2",
-    sub: "NB3 v2.2",
-    tier: "v4.2 Nano Banana 3",
-    spec: "135 参数 · 45 物理 · 纯 NB3 原生拆层引擎 + 分套装独立拆件",
-    desc: "下一代拆层引擎精修版：全模型 100% 由 Gemini Nano Banana 3 原生透明 PNG 拆层生成；已实现按服装独立专属大腿拆件、斜袖口线全五指无损切分、共享角平分线零裂缝弯肘与饱满短颈去重肩，与 dudu v3.9 同台对比。",
-    bundle: "stage/models/dudu_v2.p2lrt?v=2.2",
+    sub: "NB3 v2.3",
+    tier: "v4.3 Nano Banana 3",
+    spec: "141 参数 · 49 物理 · 眉动 3×3×3 猫猫嘴/努努嘴 + 炫光眼镜",
+    desc: "下一代拆层引擎旗舰版：100% 由 Gemini Nano Banana 3 原生透明拆层 + 分套装独立拆件组装；全新实装 B 站同款「眉毛驱动 3×3×3 猫猫嘴/努努嘴 (ParamMouthForm7)」与转头物理扫光「炫光眼镜」，网页摄像头挑眉/皱眉即可实时联动！",
+    bundle: "stage/models/dudu_v2.p2lrt?v=2.3",
     icon: "stage/models/dudu.png",
     expLabels: {
       smile: "微笑", sad: "悲伤", angry: "生气", surprised: "惊讶",
       shy: "害羞", sleepy: "困倦", gloom: "阴沉",
       OutfitWinter: "换装·冬日针织", IdolMicSing: "道具·举麦歌回", BobaMilkTea: "道具·草莓奶茶",
+      GlareGlasses: "配饰·炫光眼镜", CatMouthPose: "表情·喵喵嘴", PoutNunuPose: "表情·委屈努努嘴",
       TearyRedEyes: "哭红眼眶含泪", TearySmile: "泪光温柔笑", CatEarsDroop: "紧凑飞机耳",
       WinkSmile: "俏皮眨眼甜笑", StarryIdolEyes: "偶像星星眼", HeartIdolEyes: "心动爱心眼",
       CheekPuffPout: "强化鼓腮嘟嘴", DarkYandereEyes: "冷感黑化失神", WavePose: "挥手打招呼",
@@ -461,6 +472,10 @@ function resetSlidersUI() {
   document.getElementById("v-ear").textContent = "0.00";
   document.getElementById("sl-outfit").value = "0";
   document.getElementById("v-outfit").textContent = "偶像装";
+  document.getElementById("sl-mf7").value = "0";
+  document.getElementById("v-mf7").textContent = "标准";
+  document.getElementById("sl-glasses").value = "0";
+  document.getElementById("v-glasses").textContent = "关";
 }
 
 function stopCamUI() {
@@ -651,7 +666,10 @@ document.getElementById("copy-link-btn").onclick = async () => {
 document.getElementById("sl-mouth").oninput = (e) => {
   const v = Number(e.target.value);
   document.getElementById("v-mouth").textContent = v.toFixed(2);
-  if (player) player.lipSync(v);
+  if (player) {
+    player.lipSync(v);
+    player.setParameter("ParamMouthOpenY", v);
+  }
 };
 document.getElementById("sl-ax").oninput = (e) => {
   const v = Number(e.target.value);
@@ -683,6 +701,16 @@ document.getElementById("sl-outfit").oninput = (e) => {
   const v = Number(e.target.value);
   document.getElementById("v-outfit").textContent = v >= 0.5 ? "冬日装" : "偶像装";
   if (player) player.setParameter("ParamOutfit", v);
+};
+document.getElementById("sl-mf7").oninput = (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("v-mf7").textContent = v >= 0.45 ? "猫猫嘴" : (v <= -0.45 ? "努努嘴" : "标准");
+  if (player) player.setParameter("ParamMouthForm7", v);
+};
+document.getElementById("sl-glasses").oninput = (e) => {
+  const v = Number(e.target.value);
+  document.getElementById("v-glasses").textContent = v >= 0.5 ? "开" : "关";
+  if (player) player.setParameter("ParamGlasses", v);
 };
 
 // Pointer gaze & wind drag

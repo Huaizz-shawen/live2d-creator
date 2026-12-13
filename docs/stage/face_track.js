@@ -52,7 +52,7 @@ export class WebcamFaceTracker {
       esl: 0, esr: 0,
       ebx: 0, eby: 0,
       bl: 0, br: 0,
-      mo: 0, mf: 0, mx: 0,
+      mo: 0, mf: 0, mx: 0, mf7: 0,
       cp: 0,
     };
   }
@@ -154,6 +154,14 @@ export class WebcamFaceTracker {
         s.mx = lerp(s.mx, clamp((bs.mouthRight ?? 0) - (bs.mouthLeft ?? 0), -1, 1), 0.32);
         s.cp = lerp(s.cp, clamp(((bs.cheekPuff ?? 0) - 0.08) / 0.72, 0, 1), 0.35);
 
+        // BV1tjn66jEub 3x3x3 Eyebrow-Driven Cat/Nunu Mouth (`BrowY -> ParamMouthForm7`, with 0.12 deadzone!)
+        const browAvg = 0.5 * (s.bl + s.br);
+        const mf7Target = browAvg > 0.12
+          ? clamp((browAvg - 0.12) / 0.30, 0, 1)
+          : (browAvg < -0.12 ? -clamp((-browAvg - 0.12) / 0.30, 0, 1) : 0);
+        s.mf7 = lerp(s.mf7, mf7Target, 0.28);
+        const cpLinked = Math.max(s.cp, clamp((-s.mf7 - 0.30) / 0.70, 0, 1) * 0.45);
+
         const p = this.player;
         p.setParameter("ParamAngleX", s.ax);
         p.setParameter("ParamAngleY", s.ay);
@@ -171,8 +179,9 @@ export class WebcamFaceTracker {
         p.setParameter("ParamBrowRY", s.br);
         p.setParameter("ParamMouthOpenY", s.mo);
         p.setParameter("ParamMouthForm", s.mf);
+        p.setParameter("ParamMouthForm7", s.mf7);
         p.setParameter("ParamMouthX", s.mx);
-        p.setParameter("ParamCheekPuff", s.cp);
+        p.setParameter("ParamCheekPuff", cpLinked);
       }
     }
     this.raf = requestAnimationFrame(() => this._loop());
