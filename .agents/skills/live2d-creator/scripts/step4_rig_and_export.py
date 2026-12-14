@@ -900,6 +900,9 @@ def rig_and_export(
 
         tune_vtube_json(exports_dir / f"{name}_vtube_studio", name)
         tune_vtube_json(exports_dir / f"{name}_vtube_vbridger", name)
+        repair_physics3_ids(exports_dir / f"{name}_vtube_studio", name)
+        repair_physics3_ids(exports_dir / f"{name}_vtube_vbridger", name)
+        repair_physics3_ids(exports_dir / f"{name}_web", name, fallback_cdi=exports_dir / f"{name}_vtube_studio" / f"{name}.cdi3.json")
         (exports_dir / "export_summary.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
 
         # 8. Extract 4x4 contact sheets for rapid visual QA!
@@ -912,6 +915,78 @@ def rig_and_export(
                     str(qa_dir / f"contact_{cname}.png"),
                 ], check=False)
         print("\nALL EXPORTS & QA CONTACT SHEETS COMPLETE!")
+
+
+def repair_physics3_ids(export_dir: Path, name: str, fallback_cdi: Path | None = None) -> tuple[int, int]:
+    """
+    CRITICAL GUARDRAIL for `psd2live 3.8.4` physics3.json serializer bugs:
+      1. Hex `"swing:"` (`7377696e673a`) gets expanded into scientific notation `7377696` + 673 zeroes,
+         silently breaking ALL `swing_put` physics outputs in Cubism SDK / VTS / PixiJS!
+      2. `.moc3` truncates parameter IDs to 63 chars (64-byte C string) and disambiguates duplicates
+         with `-2/-3/-4` (`m34` cloth sim, long `swing_put` IDs), while `physics3.json` writes >63-char IDs.
+    Repairs `Meta.PhysicsDictionary[].Id`, `PhysicsSettings[].Id`, `Input[].Source.Id`, and
+    `Output[].Destination.Id` to match `*.cdi3.json`/`.moc3` 100%, raising on any unresolved output.
+    """
+    import re
+    phy_files = list(export_dir.rglob("*.physics3.json"))
+    cdi_files = list(export_dir.rglob("*.cdi3.json"))
+    if not phy_files:
+        return (0, 0)
+    cdi_path = cdi_files[0] if cdi_files else fallback_cdi
+    if not cdi_path or not cdi_path.exists():
+        return (0, 0)
+    cdi = json.loads(cdi_path.read_text(encoding="utf-8"))
+    cdi_ids = [p["Id"] for p in cdi.get("Parameters", [])]
+    cdi_set = set(cdi_ids)
+
+    total_fixed, total_outputs = 0, 0
+    for phy_path in phy_files:
+        phy = json.loads(phy_path.read_text(encoding="utf-8"))
+        used_disambig: set[str] = set()
+
+        def _resolve(raw: str) -> str:
+            if raw in cdi_set:
+                return raw
+            s = re.sub(r"73776960{10,}", "7377696e673", raw)
+            if s in cdi_set:
+                return s
+            if len(s) > 63 and s[:63] in cdi_set and s[:63] not in used_disambig:
+                used_disambig.add(s[:63])
+                return s[:63]
+            for plen in (61, 60, 58, 55, 50):
+                pref = s[:plen]
+                cands = [cid for cid in cdi_ids if cid.startswith(pref) and cid not in used_disambig]
+                if cands:
+                    used_disambig.add(cands[0])
+                    return cands[0]
+            return s
+
+        for item in phy.get("Meta", {}).get("PhysicsDictionary", []):
+            if "Id" in item:
+                item["Id"] = re.sub(r"73776960{10,}", "7377696e673", item["Id"])
+        for setting in phy.get("PhysicsSettings", []):
+            if "Id" in setting:
+                setting["Id"] = re.sub(r"73776960{10,}", "7377696e673", setting["Id"])
+            for inp in setting.get("Input", []):
+                src = inp.get("Source", {})
+                if "Id" in src:
+                    src["Id"] = _resolve(src["Id"])
+            for out in setting.get("Output", []):
+                dst = out.get("Destination", {})
+                if "Id" in dst:
+                    total_outputs += 1
+                    fixed = _resolve(dst["Id"])
+                    if fixed != dst["Id"]:
+                        dst["Id"] = fixed
+                        total_fixed += 1
+                    if dst["Id"] not in cdi_set:
+                        raise RuntimeError(f"Unresolved physics3 Destination.Id after repair: {dst['Id']!r}")
+        out_text = json.dumps(phy, ensure_ascii=False, indent=2)
+        if "0000000000" in out_text:
+            raise RuntimeError(f"Residual scientific-notation zero corruption in {phy_path}")
+        phy_path.write_text(out_text, encoding="utf-8")
+        print(f"  [PHYSICS-REPAIR] {phy_path.name}: repaired {total_fixed}/{total_outputs} outputs -> 100% live in moc3!")
+    return (total_fixed, total_outputs)
 
 
 if __name__ == "__main__":
